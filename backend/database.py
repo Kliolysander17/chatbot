@@ -11,6 +11,12 @@ CREATE TABLE IF NOT EXISTS users (
     username TEXT NOT NULL UNIQUE COLLATE NOCASE,
     password_hash TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS projects (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    instructions TEXT NOT NULL DEFAULT ''
+);
 CREATE TABLE IF NOT EXISTS conversations (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -38,6 +44,19 @@ class Database:
         self.path.parent.mkdir(parents=True, exist_ok=True)
         with self._connect() as conn:
             conn.executescript(SCHEMA)
+            self._upgrade(conn)
+
+    def _upgrade(self, conn: sqlite3.Connection) -> None:
+        """Add columns that databases from earlier versions do not have."""
+        columns = [row["name"] for row in conn.execute("PRAGMA table_info(conversations)")]
+        if "project_id" not in columns:
+            conn.execute(
+                "ALTER TABLE conversations ADD COLUMN "
+                "project_id INTEGER REFERENCES projects(id) ON DELETE SET NULL"
+            )
+        columns = [row["name"] for row in conn.execute("PRAGMA table_info(messages)")]
+        if columns and "feedback" not in columns:
+            conn.execute("ALTER TABLE messages ADD COLUMN feedback INTEGER")
 
     @contextmanager
     def _connect(self) -> Iterator[sqlite3.Connection]:
@@ -100,21 +119,83 @@ class Database:
             ).fetchone()
             return row is not None
 
-    def create_conversation(self, user_id: int, title: str) -> int:
+    def create_conversation(self, user_id: int, title: str, project_id: int | None = None) -> int:
         with self._connect() as conn:
             cursor = conn.execute(
                 "INSERT INTO conversations (user_id, title) VALUES (?, ?)", (user_id, title)
             )
-            return cursor.lastrowid
+        if project_id is not None:
+            self.move_conversation(user_id, cursor.lastrowid, project_id)
+        return cursor.lastrowid
 
     def list_conversations(self, user_id: int) -> list[dict]:
         """Return the user's conversations, newest first."""
         with self._connect() as conn:
             rows = conn.execute(
-                "SELECT id, title FROM conversations WHERE user_id = ? ORDER BY id DESC",
+                "SELECT id, title, project_id FROM conversations WHERE user_id = ? "
+                "ORDER BY id DESC",
                 (user_id,),
             ).fetchall()
             return [dict(row) for row in rows]
+
+    def get_conversation(self, user_id: int, conversation_id: int) -> dict | None:
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT id, title, project_id FROM conversations WHERE id = ? AND user_id = ?",
+                (conversation_id, user_id),
+            ).fetchone()
+            return dict(row) if row else None
+
+    def move_conversation(self, user_id: int, conversation_id: int, project_id: int | None) -> bool:
+        """Put a chat in a project, or take it out with None. Both must be the user's."""
+        with self._connect() as conn:
+            cursor = conn.execute(
+                "UPDATE conversations SET project_id = ? WHERE id = ? AND user_id = ? "
+                "AND (? IS NULL OR EXISTS "
+                "(SELECT 1 FROM projects WHERE id = ? AND user_id = ?))",
+                (project_id, conversation_id, user_id, project_id, project_id, user_id),
+            )
+            return cursor.rowcount == 1
+
+    def create_project(self, user_id: int, name: str, instructions: str) -> int:
+        with self._connect() as conn:
+            cursor = conn.execute(
+                "INSERT INTO projects (user_id, name, instructions) VALUES (?, ?, ?)",
+                (user_id, name, instructions),
+            )
+            return cursor.lastrowid
+
+    def list_projects(self, user_id: int) -> list[dict]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT id, name, instructions FROM projects WHERE user_id = ? ORDER BY id DESC",
+                (user_id,),
+            ).fetchall()
+            return [dict(row) for row in rows]
+
+    def get_project(self, user_id: int, project_id: int) -> dict | None:
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT id, name, instructions FROM projects WHERE id = ? AND user_id = ?",
+                (project_id, user_id),
+            ).fetchone()
+            return dict(row) if row else None
+
+    def update_project(self, user_id: int, project_id: int, name: str, instructions: str) -> bool:
+        with self._connect() as conn:
+            cursor = conn.execute(
+                "UPDATE projects SET name = ?, instructions = ? WHERE id = ? AND user_id = ?",
+                (name, instructions, project_id, user_id),
+            )
+            return cursor.rowcount == 1
+
+    def delete_project(self, user_id: int, project_id: int) -> bool:
+        """Delete a project. Its chats are kept and leave the project."""
+        with self._connect() as conn:
+            cursor = conn.execute(
+                "DELETE FROM projects WHERE id = ? AND user_id = ?", (project_id, user_id)
+            )
+            return cursor.rowcount == 1
 
     def rename_conversation(self, user_id: int, conversation_id: int, title: str) -> bool:
         with self._connect() as conn:
@@ -132,25 +213,35 @@ class Database:
             )
             return cursor.rowcount == 1
 
-    def add_exchange(self, user_id: int, conversation_id: int, question: str, answer: str) -> bool:
-        """Save a question and its answer together. False if not the user's conversation."""
+    def add_exchange(
+        self, user_id: int, conversation_id: int, question: str, answer: str
+    ) -> int | None:
+        """Save a question and answer together. Return the answer's id, or None if not allowed."""
         with self._connect() as conn:
             owned = conn.execute(
                 "SELECT 1 FROM conversations WHERE id = ? AND user_id = ?",
                 (conversation_id, user_id),
             ).fetchone()
             if owned is None:
-                return False
-            conn.executemany(
-                "INSERT INTO messages (conversation_id, role, content) VALUES (?, ?, ?)",
-                [(conversation_id, "user", question), (conversation_id, "assistant", answer)],
+                return None
+            insert = "INSERT INTO messages (conversation_id, role, content) VALUES (?, ?, ?)"
+            conn.execute(insert, (conversation_id, "user", question))
+            return conn.execute(insert, (conversation_id, "assistant", answer)).lastrowid
+
+    def set_feedback(self, user_id: int, message_id: int, value: int | None) -> bool:
+        """Rate an answer: 1 good, -1 bad, None to clear."""
+        with self._connect() as conn:
+            cursor = conn.execute(
+                "UPDATE messages SET feedback = ? WHERE id = ? AND role = 'assistant' "
+                "AND conversation_id IN (SELECT id FROM conversations WHERE user_id = ?)",
+                (value, message_id, user_id),
             )
-            return True
+            return cursor.rowcount == 1
 
     def get_messages(self, user_id: int, conversation_id: int) -> list[dict]:
         with self._connect() as conn:
             rows = conn.execute(
-                "SELECT m.role, m.content FROM messages AS m "
+                "SELECT m.id, m.role, m.content, m.feedback FROM messages AS m "
                 "JOIN conversations AS c ON c.id = m.conversation_id "
                 "WHERE c.id = ? AND c.user_id = ? ORDER BY m.id",
                 (conversation_id, user_id),

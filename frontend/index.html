@@ -16,6 +16,13 @@
     <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
     <symbol id="i-dots" viewBox="0 0 24 24"><path d="M5 12h.01M12 12h.01M19 12h.01"/></symbol>
     <symbol id="i-send" viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></symbol>
+    <symbol id="i-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="11" height="11" rx="3"/><path d="M5 15a2 2 0 0 1-1-2V6a2 2 0 0 1 2-2h7a2 2 0 0 1 2 1"/></symbol>
+    <symbol id="i-check" viewBox="0 0 24 24"><path d="M5 12.5l4.5 4.5L19 7.5"/></symbol>
+    <symbol id="i-up" viewBox="0 0 24 24"><path d="M7 11v9H5a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h2zm0 0l4-7a2.2 2.2 0 0 1 2.5 2.7L13 10h5.5a2 2 0 0 1 2 2.4l-1.2 6a2 2 0 0 1-2 1.6H7"/></symbol>
+    <symbol id="i-down" viewBox="0 0 24 24"><path d="M17 13V4h2a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2zm0 0l-4 7a2.2 2.2 0 0 1-2.5-2.7L11 14H5.5a2 2 0 0 1-2-2.4l1.2-6a2 2 0 0 1 2-1.6H17"/></symbol>
+    <symbol id="i-speak" viewBox="0 0 24 24"><path d="M4 9.5h3l5-4v13l-5-4H4zM16 9a4.5 4.5 0 0 1 0 6M18.5 6.5a8 8 0 0 1 0 11"/></symbol>
+    <symbol id="i-stop" viewBox="0 0 24 24"><rect x="6.5" y="6.5" width="11" height="11" rx="2.5"/></symbol>
+    <symbol id="i-share" viewBox="0 0 24 24"><path d="M12 15V4M8 8l4-4 4 4M5 13v5a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-5"/></symbol>
   </svg>
 
   <main id="auth" class="auth" hidden>
@@ -38,8 +45,15 @@
         <button id="new-chat" class="button secondary"><svg class="icon"><use href="#i-plus"/></svg>New chat</button>
         <button id="close-sidebar" class="icon-button" aria-label="Hide sidebar"><svg class="icon"><use href="#i-panel"/></svg></button>
       </div>
-      <h2>Chats</h2>
-      <ul id="chat-list"></ul>
+      <nav class="nav">
+        <div class="nav-head">
+          <h2>Projects</h2>
+          <button id="new-project" class="icon-button" aria-label="New project"><svg class="icon"><use href="#i-plus"/></svg></button>
+        </div>
+        <ul id="project-list"></ul>
+        <div class="nav-head"><h2>Chats</h2></div>
+        <ul id="chat-list"></ul>
+      </nav>
       <div class="account">
         <button id="account-button" class="account-button" aria-haspopup="true">
           <span id="avatar" class="avatar"></span><span id="account-name"></span>
@@ -59,6 +73,15 @@
               <button class="starter peach">Fix the grammar in a paragraph</button>
             </div>
           </div>
+          <div id="project-page" hidden>
+            <h1 id="project-title"></h1>
+            <p id="project-instructions"></p>
+            <button id="edit-project" class="button secondary">Edit project</button>
+            <h2>Chats in this project</h2>
+            <ul id="project-chats"></ul>
+            <p id="project-empty">No chats yet. Ask a question below to start one.</p>
+          </div>
+          <button id="crumb" class="crumb" hidden></button>
           <div id="messages" aria-live="polite"></div>
         </div>
       </div>
@@ -74,6 +97,20 @@
   </div>
 
   <div id="menu" class="menu" hidden></div>
+
+  <dialog id="project-dialog">
+    <form method="dialog">
+      <h2 id="project-dialog-title"></h2>
+      <label>Name <input id="project-name" maxlength="60"></label>
+      <label>Instructions for every chat in this project
+        <textarea id="project-rules" rows="5" maxlength="4000" placeholder="For example: answer in Indonesian, with simple examples."></textarea>
+      </label>
+      <div class="dialog-actions">
+        <button value="cancel" class="button secondary" formnovalidate>Cancel</button>
+        <button value="ok" class="button primary">Save project</button>
+      </div>
+    </form>
+  </dialog>
 
   <dialog id="dialog">
     <form method="dialog">

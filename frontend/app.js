@@ -6,6 +6,9 @@ const mobile = window.matchMedia("(max-width: 760px)");
 let mode = "login";
 let currentId = null; // open chat, or null for a new one
 let view = 0; // changes when another chat is shown
+let projectId = null; // project of what is on screen
+let chats = [];
+let projects = [];
 let busy = false;
 
 // ---------- Server requests ----------
@@ -44,11 +47,16 @@ function setMode(next) {
 }
 
 function showAuth() {
+  stopReading();
   $("app").hidden = true;
   $("menu").hidden = true;
   $("auth").hidden = false;
   $("messages").replaceChildren();
   $("chat-list").replaceChildren();
+  $("project-list").replaceChildren();
+  $("project-page").hidden = true;
+  chats = [];
+  projects = [];
 }
 
 async function showApp(user) {
@@ -59,7 +67,7 @@ async function showApp(user) {
   $("avatar").textContent = user.username[0].toUpperCase();
   $("greeting").textContent = `What would you like to ask, ${user.username}?`;
   newChat();
-  await loadChats();
+  await loadSidebar();
 }
 
 $("tab-login").onclick = () => setMode("login");
@@ -86,41 +94,71 @@ $("auth-form").onsubmit = async (event) => {
 
 // ---------- Chat list and menus ----------
 
-async function loadChats() {
-  const chats = await (await api("/api/conversations")).json();
+async function loadSidebar() {
+  [chats, projects] = await Promise.all(
+    ["/api/conversations", "/api/projects"].map(async (path) => (await api(path)).json()),
+  );
   $("chat-list").replaceChildren(...chats.map(chatRow));
+  $("project-list").replaceChildren(...projects.map(projectRow));
+  refreshPage();
+  markActive();
 }
 
-function chatRow(chat) {
+// A sidebar line: a title plus the three-dot button.
+function sidebarRow(label, onOpen, menuItems) {
   const row = document.createElement("li");
-  row.className = "chat-row" + (chat.id === currentId ? " active" : "");
-  row.dataset.id = chat.id;
+  row.className = "chat-row";
 
   const title = document.createElement("button");
   title.className = "chat-title";
-  title.textContent = chat.title;
-  title.title = chat.title;
-  title.onclick = () => openChat(chat.id);
+  title.textContent = label;
+  title.title = label;
+  title.onclick = onOpen;
 
   const more = document.createElement("button");
   more.className = "icon-button";
-  more.setAttribute("aria-label", `Options for ${chat.title}`);
+  more.setAttribute("aria-label", `Options for ${label}`);
   more.innerHTML = '<svg class="icon"><use href="#i-dots"/></svg>';
   more.onclick = (event) => {
     event.stopPropagation();
-    showMenu(more, [
-      { label: "Rename", run: () => renameChat(chat) },
-      { label: "Delete", danger: true, run: () => deleteChat(chat) },
-    ]);
+    showMenu(more, menuItems(more));
   };
 
   row.append(title, more);
   return row;
 }
 
+function chatRow(chat) {
+  const row = sidebarRow(chat.title, () => openChat(chat.id), (anchor) => {
+    const items = [
+      { label: "Rename", run: () => renameChat(chat) },
+      { label: "Add to project", run: () => chooseProject(anchor, chat) },
+    ];
+    if (chat.project_id !== null) {
+      items.push({ label: "Remove from project", run: () => moveChat(chat, null) });
+    }
+    items.push({ label: "Delete", danger: true, run: () => deleteChat(chat) });
+    return items;
+  });
+  row.dataset.id = chat.id;
+  return row;
+}
+
+function projectRow(project) {
+  const row = sidebarRow(project.name, () => openProject(project.id), () => [
+    { label: "Edit", run: () => editProject(project) },
+    { label: "Delete", danger: true, run: () => deleteProject(project) },
+  ]);
+  row.dataset.id = project.id;
+  return row;
+}
+
 function markActive() {
   for (const row of $("chat-list").children) {
     row.classList.toggle("active", Number(row.dataset.id) === currentId);
+  }
+  for (const row of $("project-list").children) {
+    row.classList.toggle("active", currentId === null && Number(row.dataset.id) === projectId);
   }
 }
 
@@ -131,7 +169,8 @@ function showMenu(anchor, items) {
       const button = document.createElement("button");
       button.textContent = label;
       if (danger) button.className = "danger";
-      button.onclick = () => {
+      button.onclick = (event) => {
+        event.stopPropagation(); // run() may open a second menu
         menu.hidden = true;
         run();
       };
@@ -180,7 +219,7 @@ async function renameChat(chat) {
   if (title === null) return;
   try {
     await api(`/api/conversations/${chat.id}`, "PATCH", { title });
-    await loadChats();
+    await loadSidebar();
   } catch (error) {
     showError("chat-error", error.message);
   }
@@ -195,8 +234,120 @@ async function deleteChat(chat) {
   if (!confirmed) return;
   try {
     await api(`/api/conversations/${chat.id}`, "DELETE");
-    if (chat.id === currentId) newChat();
-    await loadChats();
+    if (chat.id === currentId) newChat(projectId);
+    await loadSidebar();
+  } catch (error) {
+    showError("chat-error", error.message);
+  }
+}
+
+// ---------- Projects ----------
+
+// Shows the right header for what is on screen: welcome, project page, or chat.
+function refreshPage() {
+  const project = projects.find((item) => item.id === projectId);
+  const empty = $("messages").childElementCount === 0;
+  $("welcome").hidden = !empty || Boolean(project);
+  $("project-page").hidden = !empty || !project;
+  $("crumb").hidden = empty || !project;
+  if (!project) return;
+
+  $("crumb").textContent = project.name;
+  $("project-title").textContent = project.name;
+  $("project-instructions").textContent = project.instructions || "No instructions yet.";
+  const inside = chats.filter((chat) => chat.project_id === project.id);
+  $("project-empty").hidden = inside.length > 0;
+  $("project-chats").replaceChildren(
+    ...inside.map((chat) => {
+      const item = document.createElement("li");
+      const button = document.createElement("button");
+      button.textContent = chat.title;
+      button.onclick = () => openChat(chat.id);
+      item.append(button);
+      return item;
+    }),
+  );
+}
+
+function openProject(id) {
+  newChat(id);
+  if (mobile.matches) $("app").classList.add("collapsed");
+}
+
+// Resolves to the saved project, or null when cancelled.
+function projectForm(project) {
+  const dialog = $("project-dialog");
+  $("project-dialog-title").textContent = project ? "Edit project" : "New project";
+  $("project-name").value = project?.name ?? "";
+  $("project-rules").value = project?.instructions ?? "";
+  dialog.returnValue = "";
+  dialog.showModal();
+  return new Promise((resolve) => {
+    dialog.addEventListener(
+      "close",
+      async () => {
+        if (dialog.returnValue !== "ok") return resolve(null);
+        try {
+          const response = await api(
+            project ? `/api/projects/${project.id}` : "/api/projects",
+            project ? "PATCH" : "POST",
+            { name: $("project-name").value, instructions: $("project-rules").value },
+          );
+          const saved = await response.json();
+          await loadSidebar();
+          resolve(saved);
+        } catch (error) {
+          showError("chat-error", error.message);
+          resolve(null);
+        }
+      },
+      { once: true },
+    );
+  });
+}
+
+async function editProject(project) {
+  await projectForm(project);
+}
+
+async function deleteProject(project) {
+  const confirmed = await ask({
+    title: "Delete project?",
+    text: `"${project.name}" will be deleted. Its chats are kept.`,
+    ok: "Delete",
+  });
+  if (!confirmed) return;
+  try {
+    await api(`/api/projects/${project.id}`, "DELETE");
+    if (project.id === projectId) {
+      if (currentId === null) newChat();
+      else projectId = null;
+    }
+    await loadSidebar();
+  } catch (error) {
+    showError("chat-error", error.message);
+  }
+}
+
+function chooseProject(anchor, chat) {
+  const items = projects
+    .filter((project) => project.id !== chat.project_id)
+    .map((project) => ({ label: project.name, run: () => moveChat(chat, project.id) }));
+  items.push({
+    label: "New project...",
+    run: async () => {
+      const project = await projectForm();
+      if (project) await moveChat(chat, project.id);
+    },
+  });
+  showMenu(anchor, items);
+}
+
+async function moveChat(chat, target) {
+  try {
+    await api(`/api/conversations/${chat.id}`, "PATCH", { project_id: target });
+    if (chat.id === currentId) projectId = target;
+    await loadSidebar();
   } catch (error) {
     showError("chat-error", error.message);
   }
@@ -224,30 +375,163 @@ function addMessage(role, content) {
   return element;
 }
 
+// ---------- Buttons under an answer ----------
+
+function setIcon(button, icon) {
+  button.innerHTML = `<svg class="icon"><use href="#i-${icon}"/></svg>`;
+}
+
+function actionButton(icon, label, onClick) {
+  const button = document.createElement("button");
+  button.type = "button";
+  button.className = "icon-button";
+  button.title = label;
+  button.setAttribute("aria-label", label);
+  setIcon(button, icon);
+  button.onclick = (event) => {
+    event.stopPropagation();
+    onClick(button);
+  };
+  return button;
+}
+
+// message is {id, content, feedback} of a saved answer.
+function addActions(answer, message) {
+  const question = answer.previousElementSibling?.textContent ?? "";
+  const row = document.createElement("div");
+  row.className = "actions";
+
+  let rating = message.feedback;
+  const thumbs = [
+    [1, "up", "Good answer"],
+    [-1, "down", "Bad answer"],
+  ].map(([value, icon, label]) => {
+    const button = actionButton(icon, label, async () => {
+      const next = rating === value ? null : value;
+      try {
+        await api(`/api/messages/${message.id}/feedback`, "PUT", { value: next });
+        rating = next;
+        showRating();
+      } catch (error) {
+        showError("chat-error", error.message);
+      }
+    });
+    button.dataset.value = value;
+    return button;
+  });
+  const showRating = () => {
+    for (const button of thumbs) {
+      button.setAttribute("aria-pressed", Number(button.dataset.value) === rating);
+    }
+  };
+  showRating();
+
+  row.append(
+    actionButton("copy", "Copy", (button) => copyText(message.content, button)),
+    ...thumbs,
+    actionButton("speak", "Read aloud", (button) => readAloud(answer.textContent, button)),
+    actionButton("share", "Share", (button) => share(button, question, message.content)),
+  );
+  answer.after(row);
+}
+
+async function copyText(text, button) {
+  try {
+    await navigator.clipboard.writeText(text);
+    setIcon(button, "check");
+    setTimeout(() => setIcon(button, "copy"), 1500);
+  } catch {
+    showError("chat-error", "Could not copy. Select the text and copy it yourself.");
+  }
+}
+
+let speaking = null; // the button that is reading now
+
+function stopReading() {
+  window.speechSynthesis?.cancel();
+  if (speaking) setIcon(speaking, "speak");
+  speaking = null;
+}
+
+function readAloud(text, button) {
+  if (!window.speechSynthesis) {
+    showError("chat-error", "This browser cannot read text aloud.");
+    return;
+  }
+  const wasThis = speaking === button;
+  stopReading();
+  if (wasThis) return;
+
+  // A rough guess between Indonesian and English to pick the voice.
+  const indonesian = (text.match(/\b(yang|dan|di|ini|itu|untuk|dengan|kamu)\b/gi) || []).length > 2;
+  // Some browsers cut off long speech, so read one sentence at a time.
+  const sentences = text.match(/[^.!?\n]+[.!?]*/g)?.filter((part) => part.trim()) ?? [];
+  if (!sentences.length) return;
+  speaking = button;
+  setIcon(button, "stop");
+  sentences.forEach((sentence, index) => {
+    const speech = new SpeechSynthesisUtterance(sentence);
+    speech.lang = indonesian ? "id-ID" : "en-US";
+    if (index === sentences.length - 1) {
+      speech.onend = () => {
+        if (speaking === button) stopReading();
+      };
+    }
+    window.speechSynthesis.speak(speech);
+  });
+}
+
+function share(button, question, answer) {
+  const text = `Question:\n${question}\n\nAnswer:\n${answer}\n`;
+  const items = [
+    { label: "Copy question and answer", run: () => copyText(text, button) },
+    { label: "Download as file", run: () => download(text) },
+  ];
+  if (navigator.share) {
+    items.push({ label: "Send to an app...", run: () => navigator.share({ text }).catch(() => {}) });
+  }
+  showMenu(button, items);
+}
+
+function download(text) {
+  const link = document.createElement("a");
+  link.href = URL.createObjectURL(new Blob([text], { type: "text/markdown" }));
+  link.download = "answer.md";
+  link.click();
+  URL.revokeObjectURL(link.href);
+}
+
 function scrollToBottom() {
   $("scroller").scrollTop = $("scroller").scrollHeight;
 }
 
-function newChat() {
+function newChat(project = null) {
+  stopReading();
   view += 1;
   currentId = null;
+  projectId = project;
   $("messages").replaceChildren();
-  $("welcome").hidden = false;
   showError("chat-error", "");
+  refreshPage();
   markActive();
 }
 
 async function openChat(id) {
   const thisView = ++view;
+  stopReading();
   showError("chat-error", "");
   if (mobile.matches) $("app").classList.add("collapsed");
   try {
     const messages = await (await api(`/api/conversations/${id}/messages`)).json();
     if (thisView !== view) return;
     currentId = id;
-    $("welcome").hidden = true;
+    projectId = chats.find((chat) => chat.id === id)?.project_id ?? null;
     $("messages").replaceChildren();
-    for (const message of messages) addMessage(message.role, message.content);
+    for (const message of messages) {
+      const element = addMessage(message.role, message.content);
+      if (message.role === "assistant") addActions(element, message);
+    }
+    refreshPage();
     markActive();
     scrollToBottom();
   } catch (error) {
@@ -280,21 +564,29 @@ async function send() {
   $("send").disabled = true;
   showError("chat-error", "");
   const thisView = view;
-  $("welcome").hidden = true;
   const question = addMessage("user", text);
   const answer = addMessage("assistant", "Thinking...");
   answer.classList.add("waiting");
+  refreshPage();
   $("prompt").value = "";
   resizePrompt();
   scrollToBottom();
 
   let reply = "";
   let savedId = null;
+  let messageId = null;
   try {
-    const response = await api("/api/chat", "POST", { message: text, conversation_id: currentId });
+    const response = await api("/api/chat", "POST", {
+      message: text,
+      conversation_id: currentId,
+      project_id: projectId,
+    });
     await readEvents(response, (event) => {
       if (event.type === "error") throw new Error(event.message);
-      if (event.type === "done") savedId = event.conversation_id;
+      if (event.type === "done") {
+        savedId = event.conversation_id;
+        messageId = event.message_id;
+      }
       if (event.type === "chunk") {
         reply += event.text;
         answer.classList.remove("waiting");
@@ -303,14 +595,18 @@ async function send() {
       }
     });
     if (savedId === null) throw new Error("The connection was cut off. Try again.");
-    if (thisView === view) currentId = savedId;
-    await loadChats();
+    if (thisView === view) {
+      currentId = savedId;
+      addActions(answer, { id: messageId, content: reply, feedback: null });
+      scrollToBottom();
+    }
+    await loadSidebar();
   } catch (error) {
     if (thisView === view) {
       // Nothing was saved, so put the question back for another try.
       question.remove();
       answer.remove();
-      $("welcome").hidden = $("messages").childElementCount > 0;
+      refreshPage();
       $("prompt").value = text;
       resizePrompt();
       showError("chat-error", error.message);
@@ -349,6 +645,13 @@ for (const starter of document.querySelectorAll(".starter")) {
 }
 
 // ---------- Sidebar and account ----------
+
+$("new-project").onclick = async () => {
+  const project = await projectForm();
+  if (project) openProject(project.id);
+};
+$("edit-project").onclick = () => editProject(projects.find((item) => item.id === projectId));
+$("crumb").onclick = () => openProject(projectId);
 
 $("new-chat").onclick = () => {
   newChat();

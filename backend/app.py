@@ -4,6 +4,8 @@ import json
 import logging
 import sqlite3
 from collections.abc import Iterator
+from dataclasses import replace
+from typing import Literal
 from urllib.parse import urlsplit
 
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
@@ -38,13 +40,24 @@ class Credentials(BaseModel):
     password: str = Field(max_length=200)
 
 
-class NewTitle(BaseModel):
-    title: str = Field(max_length=200)
+class ConversationChange(BaseModel):
+    title: str | None = Field(default=None, max_length=200)
+    project_id: int | None = None  # sending null removes the chat from its project
+
+
+class Project(BaseModel):
+    name: str = Field(max_length=200)
+    instructions: str = Field(default="", max_length=4000)
+
+
+class Feedback(BaseModel):
+    value: Literal[1, -1] | None
 
 
 class ChatMessage(BaseModel):
     message: str = Field(max_length=20000)
     conversation_id: int | None = None
+    project_id: int | None = None  # only used when starting a new chat
 
 
 def create_app(db: Database | None = None) -> FastAPI:
@@ -133,18 +146,59 @@ def create_app(db: Database | None = None) -> FastAPI:
         return db.get_messages(user["id"], conversation_id)
 
     @app.patch("/api/conversations/{conversation_id}")
-    def rename(conversation_id: int, body: NewTitle, user: dict = Depends(current_user)):
-        title = " ".join(body.title.split())[:MAX_TITLE_LENGTH]
-        if not title:
-            raise HTTPException(400, "The name is empty. Type a name first.")
-        if not db.rename_conversation(user["id"], conversation_id, title):
+    def change(conversation_id: int, body: ConversationChange, user: dict = Depends(current_user)):
+        if body.title is not None:
+            title = " ".join(body.title.split())[:MAX_TITLE_LENGTH]
+            if not title:
+                raise HTTPException(400, "The name is empty. Type a name first.")
+            if not db.rename_conversation(user["id"], conversation_id, title):
+                raise HTTPException(404, "Chat not found.")
+        if "project_id" in body.model_fields_set:
+            if not db.move_conversation(user["id"], conversation_id, body.project_id):
+                raise HTTPException(404, "Chat or project not found.")
+        conversation = db.get_conversation(user["id"], conversation_id)
+        if conversation is None:
             raise HTTPException(404, "Chat not found.")
-        return {"id": conversation_id, "title": title}
+        return conversation
 
     @app.delete("/api/conversations/{conversation_id}")
     def delete(conversation_id: int, user: dict = Depends(current_user)):
         if not db.delete_conversation(user["id"], conversation_id):
             raise HTTPException(404, "Chat not found.")
+        return {"ok": True}
+
+    @app.put("/api/messages/{message_id}/feedback")
+    def feedback(message_id: int, body: Feedback, user: dict = Depends(current_user)):
+        if not db.set_feedback(user["id"], message_id, body.value):
+            raise HTTPException(404, "Message not found.")
+        return {"ok": True}
+
+    def project_name(body: Project) -> str:
+        name = " ".join(body.name.split())[:MAX_TITLE_LENGTH]
+        if not name:
+            raise HTTPException(400, "The project needs a name.")
+        return name
+
+    @app.get("/api/projects")
+    def projects(user: dict = Depends(current_user)):
+        return db.list_projects(user["id"])
+
+    @app.post("/api/projects")
+    def create_project(body: Project, user: dict = Depends(current_user)):
+        project_id = db.create_project(user["id"], project_name(body), body.instructions.strip())
+        return db.get_project(user["id"], project_id)
+
+    @app.patch("/api/projects/{project_id}")
+    def update_project(project_id: int, body: Project, user: dict = Depends(current_user)):
+        name, instructions = project_name(body), body.instructions.strip()
+        if not db.update_project(user["id"], project_id, name, instructions):
+            raise HTTPException(404, "Project not found.")
+        return db.get_project(user["id"], project_id)
+
+    @app.delete("/api/projects/{project_id}")
+    def delete_project(project_id: int, user: dict = Depends(current_user)):
+        if not db.delete_project(user["id"], project_id):
+            raise HTTPException(404, "Project not found.")
         return {"ok": True}
 
     @app.post("/api/chat")
@@ -153,17 +207,28 @@ def create_app(db: Database | None = None) -> FastAPI:
         if not question:
             raise HTTPException(400, "Your question is empty. Type something first.")
         history = []
+        project_id = body.project_id
         if body.conversation_id is not None:
-            if not db.owns_conversation(user["id"], body.conversation_id):
+            conversation = db.get_conversation(user["id"], body.conversation_id)
+            if conversation is None:
                 raise HTTPException(404, "Chat not found.")
+            project_id = conversation["project_id"]
             history = db.get_messages(user["id"], body.conversation_id)
+        project = None
+        if project_id is not None:
+            project = db.get_project(user["id"], project_id)
+            if project is None:
+                raise HTTPException(404, "Project not found.")
         try:
             config = load_config()
         except ConfigError as error:
             raise HTTPException(500, str(error)) from error
+        if project and project["instructions"]:
+            prompt = f"{config.system_prompt}\n\nProject instructions:\n{project['instructions']}"
+            config = replace(config, system_prompt=prompt)
 
         history.append({"role": "user", "content": question})
-        events = _reply_events(db, config, user["id"], body.conversation_id, history)
+        events = _reply_events(db, config, user["id"], body.conversation_id, project_id, history)
         return StreamingResponse(events, media_type="application/x-ndjson")
 
     app.mount("/", StaticFiles(directory=ROOT_DIR / "frontend", html=True), name="frontend")
@@ -171,7 +236,12 @@ def create_app(db: Database | None = None) -> FastAPI:
 
 
 def _reply_events(
-    db: Database, config: Config, user_id: int, conversation_id: int | None, history: list[dict]
+    db: Database,
+    config: Config,
+    user_id: int,
+    conversation_id: int | None,
+    project_id: int | None,
+    history: list[dict],
 ) -> Iterator[str]:
     """Yield one JSON object per line: chunk, then done or error."""
 
@@ -190,16 +260,16 @@ def _reply_events(
 
     # Saved only after a successful reply, so failed requests leave no empty chats.
     answer = "".join(chunks)
+    message_id = None
     try:
         if conversation_id is None:
             title = make_title(config, question, answer)
-            conversation_id = db.create_conversation(user_id, title)
-        saved = db.add_exchange(user_id, conversation_id, question, answer)
+            conversation_id = db.create_conversation(user_id, title, project_id)
+        message_id = db.add_exchange(user_id, conversation_id, question, answer)
     except sqlite3.Error:
         logger.exception("Could not save the reply")
-        saved = False
-    if saved:
-        yield line(type="done", conversation_id=conversation_id)
+    if message_id:
+        yield line(type="done", conversation_id=conversation_id, message_id=message_id)
     else:
         yield line(type="error", message="The reply could not be saved.")
 

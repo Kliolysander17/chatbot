@@ -6,6 +6,8 @@ A web-based question-and-answer chatbot powered by Gemini, with user accounts an
 - Sign up, log in, and log out, with passwords hashed using bcrypt
 - Each user sees only their own chats
 - Create, open, rename, and delete chats from a menu
+- Copy, rate, read aloud, and share each answer
+- Projects with their own instructions that group related chats
 - Short chat titles written by Gemini
 - Collapsible sidebar that also works on phones
 - Replies appear gradually (streaming)

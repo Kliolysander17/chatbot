@@ -48,7 +48,7 @@ def test_chat_is_streamed_saved_and_titled(server):
     events = send(client, "Hi")
     assert [event["type"] for event in events] == ["chunk", "chunk", "done"]
     chat_id = events[-1]["conversation_id"]
-    assert client.get("/api/conversations").json() == [{"id": chat_id, "title": "Greeting"}]
+    assert client.get("/api/conversations").json() == [{"id": chat_id, "title": "Greeting", "project_id": None}]
     assert client.get(f"/api/conversations/{chat_id}/messages").json()[1]["content"] == "Hello"
 
 
