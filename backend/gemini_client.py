@@ -9,6 +9,8 @@ from backend.config import Config
 
 logger = logging.getLogger(__name__)
 
+MAX_TITLE_LENGTH = 60
+
 
 class ChatError(Exception):
     """An error whose message is safe to show to the user."""
@@ -66,3 +68,24 @@ def stream_reply(config: Config, history: list[dict]) -> Iterator[str]:
     except Exception as error:
         logger.exception("Request to Gemini failed")
         raise ChatError(_explain(error)) from error
+
+
+def make_title(config: Config, question: str, answer: str) -> str:
+    """Summarise a new chat in a few words. Falls back to the question itself."""
+    fallback = " ".join(question.split())[:MAX_TITLE_LENGTH]
+    try:
+        client = genai.Client(api_key=config.api_key)
+        interaction = client.interactions.create(
+            model=config.model,
+            input=f"Question: {question[:1000]}\nAnswer: {answer[:1000]}",
+            system_instruction=(
+                "Write a title of at most 5 words for this conversation, "
+                "in the language of the question. Reply with the title only."
+            ),
+            store=False,
+        )
+        title = " ".join((interaction.output_text or "").split()).strip("\"'*#. ")
+        return title[:MAX_TITLE_LENGTH] or fallback
+    except Exception:
+        logger.warning("Could not create a chat title", exc_info=True)
+        return fallback

@@ -1,6 +1,9 @@
 """Registration and login. Passwords are stored only as bcrypt hashes."""
 
+import hashlib
 import re
+import secrets
+import time
 
 import bcrypt
 
@@ -9,6 +12,7 @@ from backend.database import Database
 USERNAME_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_]{2,29}")
 MIN_PASSWORD_LENGTH = 8
 MAX_PASSWORD_BYTES = 72  # bcrypt cannot hash anything longer
+SESSION_SECONDS = 7 * 24 * 60 * 60
 
 # Checked when the username does not exist, so both failures take similar time.
 _DUMMY_HASH = bcrypt.hashpw(b"dummy-password", bcrypt.gensalt())
@@ -53,3 +57,22 @@ def log_in(db: Database, username: str, password: str) -> dict:
     if not user or not valid:
         raise AuthError("Wrong username or password.")
     return {"id": user["id"], "username": user["username"]}
+
+
+def _hash_token(token: str) -> str:
+    return hashlib.sha256(token.encode()).hexdigest()
+
+
+def start_session(db: Database, user_id: int) -> str:
+    """Return a random login token. Only its hash is stored."""
+    token = secrets.token_urlsafe(32)
+    db.add_session(_hash_token(token), user_id, int(time.time()) + SESSION_SECONDS)
+    return token
+
+
+def session_user(db: Database, token: str) -> dict | None:
+    return db.get_session_user(_hash_token(token), int(time.time()))
+
+
+def end_session(db: Database, token: str) -> None:
+    db.delete_session(_hash_token(token))

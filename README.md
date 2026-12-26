@@ -5,18 +5,20 @@ A web-based question-and-answer chatbot powered by Gemini, with user accounts an
 ## Features
 - Sign up, log in, and log out, with passwords hashed using bcrypt
 - Each user sees only their own chats
-- Create, open, rename, and delete chats
+- Create, open, rename, and delete chats from a menu
+- Short chat titles written by Gemini
+- Collapsible sidebar that also works on phones
 - Replies appear gradually (streaming)
 - Chatbot behaviour is configurable in `system_prompt.txt`
 - Clear messages for empty input, wrong login, exhausted quota, and failed requests
 
 ## Tech stack
-Python, Streamlit, SQLite, bcrypt, Gemini (official `google-genai` SDK), pytest
+Python, FastAPI, HTML, CSS, JavaScript, SQLite, bcrypt, Gemini (official `google-genai` SDK), pytest
 
 ## Project structure
 ```
 backend/    configuration, authentication, database, Gemini API
-frontend/   Streamlit pages and styling
+frontend/   web page, styling, and browser code
 tests/      automated tests
 ```
 
@@ -41,8 +43,9 @@ cp .env.example .env
 
 Add your API key and a Gemini model name to `.env`, then run this from the project folder:
 ```bash
-streamlit run frontend/app.py
+python -m uvicorn backend.app:app
 ```
+Then open http://localhost:8000.
 
 ## Running tests
 ```bash
@@ -60,7 +63,7 @@ Save images in docs/screenshots/, then move these lines outside the comment:
 -->
 
 ## Limitations
-- Reloading the page logs you out
+- Each new chat uses one extra request to write its title
 - No password reset
 - No limit on failed login attempts
 - Built for local use; a public deployment needs HTTPS and persistent storage
