@@ -1,5 +1,6 @@
 """All communication with the Gemini API lives in this file."""
 
+import base64
 import logging
 from collections.abc import Iterator
 
@@ -16,10 +17,37 @@ class ChatError(Exception):
     """An error whose message is safe to show to the user."""
 
 
-def _to_step(message: dict) -> dict:
-    """Convert a {"role", "content"} message to the Interactions API format."""
-    step_type = "user_input" if message["role"] == "user" else "model_output"
-    return {"type": step_type, "content": [{"type": "text", "text": message["content"]}]}
+# Old files are sent again with each question, up to this total size.
+MAX_HISTORY_FILE_BYTES = 12 * 1024 * 1024
+
+
+def _file_block(file: dict) -> dict:
+    """Convert an attached file to an Interactions API content block."""
+    if file["mime_type"] == "text/plain":
+        text = file["data"].decode("utf-8")
+        return {"type": "text", "text": f"File {file['name']}:\n{text}"}
+    kind = "image" if file["mime_type"].startswith("image/") else "document"
+    data = base64.b64encode(file["data"]).decode()
+    return {"type": kind, "mime_type": file["mime_type"], "data": data}
+
+
+def _to_steps(history: list[dict]) -> list[dict]:
+    """Convert messages to Interactions API steps, keeping the newest files first."""
+    budget = MAX_HISTORY_FILE_BYTES
+    steps = []
+    for index, message in enumerate(reversed(history)):
+        content = []
+        for file in message.get("files", []):
+            # The files of the new question (index 0) are always included.
+            if index == 0 or len(file["data"]) <= budget:
+                content.append(_file_block(file))
+                budget -= len(file["data"])
+            else:
+                content.append({"type": "text", "text": f"(File {file['name']} left out.)"})
+        content.append({"type": "text", "text": message["content"]})
+        step_type = "user_input" if message["role"] == "user" else "model_output"
+        steps.append({"type": step_type, "content": content})
+    return steps[::-1]
 
 
 def _explain(error: Exception) -> str:
@@ -46,7 +74,7 @@ def stream_reply(config: Config, history: list[dict]) -> Iterator[str]:
         client = genai.Client(api_key=config.api_key)
         stream = client.interactions.create(
             model=config.model,
-            input=[_to_step(message) for message in history],
+            input=_to_steps(history),
             system_instruction=config.system_prompt,
             stream=True,
             store=False,  # do not store the conversation on Google's servers

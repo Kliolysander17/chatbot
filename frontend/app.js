@@ -9,6 +9,7 @@ let view = 0; // changes when another chat is shown
 let projectId = null; // project of what is on screen
 let chats = [];
 let projects = [];
+let pending = []; // files chosen but not sent yet: {name, size, data}
 let busy = false;
 
 // ---------- Server requests ----------
@@ -47,6 +48,8 @@ function setMode(next) {
 }
 
 function showAuth() {
+  pending = [];
+  showPending();
   stopReading();
   $("app").hidden = true;
   $("menu").hidden = true;
@@ -375,6 +378,93 @@ function addMessage(role, content) {
   return element;
 }
 
+// ---------- Files ----------
+
+const MAX_FILES = 3;
+const MAX_FILE_BYTES = 5 * 1024 * 1024;
+
+// Saved files have an id and get a link. Unsaved ones only show their name.
+function fileList(files) {
+  const list = document.createElement("ul");
+  list.className = "files";
+  list.append(...files.map((file) => {
+    const item = document.createElement("li");
+    if (file.id === undefined) {
+      item.textContent = file.name;
+      return item;
+    }
+    const link = document.createElement("a");
+    link.href = `/api/attachments/${file.id}`;
+    link.target = "_blank";
+    if (file.mime_type.startsWith("image/")) {
+      const image = document.createElement("img");
+      image.src = link.href;
+      image.alt = file.name;
+      link.append(image);
+    } else {
+      link.textContent = file.name;
+    }
+    item.append(link);
+    return item;
+  }));
+  return list;
+}
+
+function showPending() {
+  $("pending").replaceChildren(
+    ...pending.map((file, index) => {
+      const item = document.createElement("li");
+      const remove = document.createElement("button");
+      remove.type = "button";
+      remove.textContent = "\u00d7";
+      remove.setAttribute("aria-label", `Remove ${file.name}`);
+      remove.onclick = () => {
+        pending.splice(index, 1);
+        showPending();
+      };
+      item.append(file.name, remove);
+      return item;
+    }),
+  );
+}
+
+function readFile(file) {
+  return new Promise((resolve, reject) => {
+    const reader = new FileReader();
+    // The result looks like "data:<type>;base64,<data>".
+    reader.onload = () =>
+      resolve({ name: file.name, data: reader.result.slice(reader.result.indexOf(",") + 1) });
+    reader.onerror = () => reject(new Error(`${file.name} could not be read.`));
+    reader.readAsDataURL(file);
+  });
+}
+
+async function addFiles(files) {
+  showError("chat-error", "");
+  for (const file of files) {
+    if (pending.length >= MAX_FILES) {
+      showError("chat-error", `Attach at most ${MAX_FILES} files at a time.`);
+      break;
+    }
+    if (file.size > MAX_FILE_BYTES) {
+      showError("chat-error", `${file.name} is larger than 5 MB.`);
+      continue;
+    }
+    try {
+      pending.push(await readFile(file));
+    } catch (error) {
+      showError("chat-error", error.message);
+    }
+  }
+  showPending();
+}
+
+$("attach").onclick = () => $("file-input").click();
+$("file-input").onchange = async () => {
+  await addFiles([...$("file-input").files]);
+  $("file-input").value = ""; // allows choosing the same file again
+};
+
 // ---------- Buttons under an answer ----------
 
 function setIcon(button, icon) {
@@ -528,6 +618,7 @@ async function openChat(id) {
     projectId = chats.find((chat) => chat.id === id)?.project_id ?? null;
     $("messages").replaceChildren();
     for (const message of messages) {
+      if (message.files.length) $("messages").append(fileList(message.files));
       const element = addMessage(message.role, message.content);
       if (message.role === "assistant") addActions(element, message);
     }
@@ -555,7 +646,7 @@ async function readEvents(response, onEvent) {
 async function send() {
   const text = $("prompt").value.trim();
   if (busy) return;
-  if (!text) {
+  if (!text && !pending.length) {
     showError("chat-error", "Your question is empty. Type something first.");
     return;
   }
@@ -564,7 +655,12 @@ async function send() {
   $("send").disabled = true;
   showError("chat-error", "");
   const thisView = view;
-  const question = addMessage("user", text);
+  const files = pending;
+  pending = [];
+  showPending();
+  const attached = fileList(files);
+  $("messages").append(attached);
+  const question = addMessage("user", text || "Please look at the attached file.");
   const answer = addMessage("assistant", "Thinking...");
   answer.classList.add("waiting");
   refreshPage();
@@ -580,12 +676,14 @@ async function send() {
       message: text,
       conversation_id: currentId,
       project_id: projectId,
+      files,
     });
     await readEvents(response, (event) => {
       if (event.type === "error") throw new Error(event.message);
       if (event.type === "done") {
         savedId = event.conversation_id;
         messageId = event.message_id;
+        attached.replaceChildren(...fileList(event.files).children);
       }
       if (event.type === "chunk") {
         reply += event.text;
@@ -604,7 +702,10 @@ async function send() {
   } catch (error) {
     if (thisView === view) {
       // Nothing was saved, so put the question back for another try.
+      attached.remove();
       question.remove();
+      pending = files;
+      showPending();
       answer.remove();
       refreshPage();
       $("prompt").value = text;

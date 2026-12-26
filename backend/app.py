@@ -6,7 +6,7 @@ import sqlite3
 from collections.abc import Iterator
 from dataclasses import replace
 from typing import Literal
-from urllib.parse import urlsplit
+from urllib.parse import quote, urlsplit
 
 from fastapi import Depends, FastAPI, HTTPException, Request, Response
 from fastapi.exceptions import RequestValidationError
@@ -18,6 +18,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from backend import auth
 from backend.config import ROOT_DIR, Config, ConfigError, load_config
 from backend.database import Database
+from backend.files import FileError, read_files
 from backend.gemini_client import MAX_TITLE_LENGTH, ChatError, make_title, stream_reply
 
 logger = logging.getLogger(__name__)
@@ -54,10 +55,16 @@ class Feedback(BaseModel):
     value: Literal[1, -1] | None
 
 
+class Upload(BaseModel):
+    name: str = Field(max_length=255)
+    data: str = Field(max_length=7_000_000)  # base64 of at most 5 MB
+
+
 class ChatMessage(BaseModel):
     message: str = Field(max_length=20000)
     conversation_id: int | None = None
     project_id: int | None = None  # only used when starting a new chat
+    files: list[Upload] = Field(default=[], max_length=3)
 
 
 def create_app(db: Database | None = None) -> FastAPI:
@@ -167,6 +174,16 @@ def create_app(db: Database | None = None) -> FastAPI:
             raise HTTPException(404, "Chat not found.")
         return {"ok": True}
 
+    @app.get("/api/attachments/{attachment_id}")
+    def attachment(attachment_id: int, user: dict = Depends(current_user)):
+        file = db.get_attachment(user["id"], attachment_id)
+        if file is None:
+            raise HTTPException(404, "File not found.")
+        # Only images are shown in the browser. Everything else is downloaded.
+        how = "inline" if file["mime_type"].startswith("image/") else "attachment"
+        headers = {"Content-Disposition": f"{how}; filename*=UTF-8''{quote(file['name'])}"}
+        return Response(file["data"], media_type=file["mime_type"], headers=headers)
+
     @app.put("/api/messages/{message_id}/feedback")
     def feedback(message_id: int, body: Feedback, user: dict = Depends(current_user)):
         if not db.set_feedback(user["id"], message_id, body.value):
@@ -203,7 +220,13 @@ def create_app(db: Database | None = None) -> FastAPI:
 
     @app.post("/api/chat")
     def chat(body: ChatMessage, user: dict = Depends(current_user)):
+        try:
+            files = read_files([(upload.name, upload.data) for upload in body.files])
+        except FileError as error:
+            raise HTTPException(400, str(error)) from error
         question = body.message.strip()
+        if not question and files:
+            question = "Please look at the attached file."
         if not question:
             raise HTTPException(400, "Your question is empty. Type something first.")
         history = []
@@ -213,7 +236,7 @@ def create_app(db: Database | None = None) -> FastAPI:
             if conversation is None:
                 raise HTTPException(404, "Chat not found.")
             project_id = conversation["project_id"]
-            history = db.get_messages(user["id"], body.conversation_id)
+            history = db.get_messages(user["id"], body.conversation_id, with_data=True)
         project = None
         if project_id is not None:
             project = db.get_project(user["id"], project_id)
@@ -227,7 +250,7 @@ def create_app(db: Database | None = None) -> FastAPI:
             prompt = f"{config.system_prompt}\n\nProject instructions:\n{project['instructions']}"
             config = replace(config, system_prompt=prompt)
 
-        history.append({"role": "user", "content": question})
+        history.append({"role": "user", "content": question, "files": files})
         events = _reply_events(db, config, user["id"], body.conversation_id, project_id, history)
         return StreamingResponse(events, media_type="application/x-ndjson")
 
@@ -248,7 +271,7 @@ def _reply_events(
     def line(**event) -> str:
         return json.dumps(event) + "\n"
 
-    question = history[-1]["content"]
+    question, files = history[-1]["content"], history[-1]["files"]
     chunks = []
     try:
         for chunk in stream_reply(config, history):
@@ -265,11 +288,14 @@ def _reply_events(
         if conversation_id is None:
             title = make_title(config, question, answer)
             conversation_id = db.create_conversation(user_id, title, project_id)
-        message_id = db.add_exchange(user_id, conversation_id, question, answer)
+        message_id = db.add_exchange(user_id, conversation_id, question, answer, files)
     except sqlite3.Error:
         logger.exception("Could not save the reply")
     if message_id:
-        yield line(type="done", conversation_id=conversation_id, message_id=message_id)
+        saved = db.get_messages(user_id, conversation_id)[-2]["files"]
+        yield line(
+            type="done", conversation_id=conversation_id, message_id=message_id, files=saved
+        )
     else:
         yield line(type="error", message="The reply could not be saved.")
 

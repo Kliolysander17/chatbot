@@ -6,6 +6,7 @@ A web-based question-and-answer chatbot powered by Gemini, with user accounts an
 - Sign up, log in, and log out, with passwords hashed using bcrypt
 - Each user sees only their own chats
 - Create, open, rename, and delete chats from a menu
+- Attach images, PDF, and text files (up to 3 files of 5 MB each)
 - Copy, rate, read aloud, and share each answer
 - Projects with their own instructions that group related chats
 - Short chat titles written by Gemini
@@ -67,6 +68,7 @@ Save images in docs/screenshots/, then move these lines outside the comment:
 ## Limitations
 - Each new chat uses one extra request to write its title
 - No password reset
+- Attached files are stored in the database and sent again with each question, which uses more quota
 - No limit on failed login attempts
 - Built for local use; a public deployment needs HTTPS and persistent storage
 - Long chats send their full history with every question, which uses more quota

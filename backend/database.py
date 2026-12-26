@@ -28,6 +28,13 @@ CREATE TABLE IF NOT EXISTS messages (
     role TEXT NOT NULL CHECK (role IN ('user', 'assistant')),
     content TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS attachments (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    message_id INTEGER NOT NULL REFERENCES messages(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    mime_type TEXT NOT NULL,
+    data BLOB NOT NULL
+);
 CREATE TABLE IF NOT EXISTS sessions (
     token_hash TEXT PRIMARY KEY,
     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -214,7 +221,12 @@ class Database:
             return cursor.rowcount == 1
 
     def add_exchange(
-        self, user_id: int, conversation_id: int, question: str, answer: str
+        self,
+        user_id: int,
+        conversation_id: int,
+        question: str,
+        answer: str,
+        files: list[dict] | None = None,
     ) -> int | None:
         """Save a question and answer together. Return the answer's id, or None if not allowed."""
         with self._connect() as conn:
@@ -225,7 +237,11 @@ class Database:
             if owned is None:
                 return None
             insert = "INSERT INTO messages (conversation_id, role, content) VALUES (?, ?, ?)"
-            conn.execute(insert, (conversation_id, "user", question))
+            question_id = conn.execute(insert, (conversation_id, "user", question)).lastrowid
+            conn.executemany(
+                "INSERT INTO attachments (message_id, name, mime_type, data) VALUES (?, ?, ?, ?)",
+                [(question_id, f["name"], f["mime_type"], f["data"]) for f in files or []],
+            )
             return conn.execute(insert, (conversation_id, "assistant", answer)).lastrowid
 
     def set_feedback(self, user_id: int, message_id: int, value: int | None) -> bool:
@@ -238,12 +254,41 @@ class Database:
             )
             return cursor.rowcount == 1
 
-    def get_messages(self, user_id: int, conversation_id: int) -> list[dict]:
+    def get_messages(
+        self, user_id: int, conversation_id: int, with_data: bool = False
+    ) -> list[dict]:
+        """Return the messages with their files. File contents only if with_data is True."""
         with self._connect() as conn:
+            messages = [
+                dict(row) | {"files": []}
+                for row in conn.execute(
+                    "SELECT m.id, m.role, m.content, m.feedback FROM messages AS m "
+                    "JOIN conversations AS c ON c.id = m.conversation_id "
+                    "WHERE c.id = ? AND c.user_id = ? ORDER BY m.id",
+                    (conversation_id, user_id),
+                )
+            ]
+            by_id = {message["id"]: message for message in messages}
+            columns = "a.id, a.message_id, a.name, a.mime_type" + (", a.data" if with_data else "")
             rows = conn.execute(
-                "SELECT m.id, m.role, m.content, m.feedback FROM messages AS m "
+                f"SELECT {columns} FROM attachments AS a "  # columns are fixed text above
+                "JOIN messages AS m ON m.id = a.message_id "
                 "JOIN conversations AS c ON c.id = m.conversation_id "
-                "WHERE c.id = ? AND c.user_id = ? ORDER BY m.id",
+                "WHERE c.id = ? AND c.user_id = ? ORDER BY a.id",
                 (conversation_id, user_id),
-            ).fetchall()
-            return [dict(row) for row in rows]
+            )
+            for row in rows:
+                file = dict(row)
+                by_id[file.pop("message_id")]["files"].append(file)
+            return messages
+
+    def get_attachment(self, user_id: int, attachment_id: int) -> dict | None:
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT a.name, a.mime_type, a.data FROM attachments AS a "
+                "JOIN messages AS m ON m.id = a.message_id "
+                "JOIN conversations AS c ON c.id = m.conversation_id "
+                "WHERE a.id = ? AND c.user_id = ?",
+                (attachment_id, user_id),
+            ).fetchone()
+            return dict(row) if row else None

@@ -23,6 +23,7 @@
     <symbol id="i-speak" viewBox="0 0 24 24"><path d="M4 9.5h3l5-4v13l-5-4H4zM16 9a4.5 4.5 0 0 1 0 6M18.5 6.5a8 8 0 0 1 0 11"/></symbol>
     <symbol id="i-stop" viewBox="0 0 24 24"><rect x="6.5" y="6.5" width="11" height="11" rx="2.5"/></symbol>
     <symbol id="i-share" viewBox="0 0 24 24"><path d="M12 15V4M8 8l4-4 4 4M5 13v5a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-5"/></symbol>
+    <symbol id="i-clip" viewBox="0 0 24 24"><path d="M20 11l-8.5 8.5a5 5 0 0 1-7-7L13 4a3.5 3.5 0 0 1 5 5l-8.5 8.5a2 2 0 0 1-3-3L14 7"/></symbol>
   </svg>
 
   <main id="auth" class="auth" hidden>
@@ -87,7 +88,10 @@
       </div>
       <div class="column composer-area">
         <p id="chat-error" class="error" role="alert" hidden></p>
+        <ul id="pending" class="files" aria-label="Files to send"></ul>
         <form id="composer" class="composer">
+          <button type="button" id="attach" class="icon-button attach" aria-label="Attach files" title="Attach an image, PDF, or text file"><svg class="icon"><use href="#i-clip"/></svg></button>
+          <input id="file-input" type="file" multiple hidden accept=".png,.jpg,.jpeg,.webp,.pdf,.txt,.md,.csv,.json,.py,.js,.html,.css,.sql">
           <textarea id="prompt" rows="1" maxlength="20000" placeholder="Ask a question" aria-label="Your question"></textarea>
           <button id="send" class="send" aria-label="Send"><svg class="icon"><use href="#i-send"/></svg></button>
         </form>

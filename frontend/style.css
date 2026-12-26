@@ -159,6 +159,16 @@ ul { margin: 0; padding: 0; list-style: none; }
 .menu button:hover { background: var(--card); }
 .menu button.danger { color: var(--error); }
 
+/* Attached files */
+.files { display: flex; flex-wrap: wrap; gap: 8px; }
+.files li { display: flex; align-items: center; gap: 4px; max-width: 100%; padding: 6px 12px; border: 1px solid var(--line); border-radius: 12px; background: #fff; font-size: 0.8125rem; overflow-wrap: anywhere; }
+.files li button { padding: 0 0 0 4px; border: 0; background: transparent; font-size: 1rem; }
+.files a { color: var(--ink); }
+.files img { display: block; max-width: 220px; max-height: 180px; border-radius: 8px; }
+#pending:not(:empty) { margin-bottom: 8px; }
+#messages .files { justify-content: flex-end; margin-top: 24px; }
+#messages .files + .question { margin-top: 8px; }
+
 /* Buttons under an answer */
 .actions { display: flex; gap: 2px; margin: 4px 0 8px -8px; color: var(--muted); }
 .actions .icon-button { width: 34px; height: 34px; }
@@ -209,9 +219,10 @@ ul { margin: 0; padding: 0; list-style: none; }
 .answer th, .answer td { padding: 6px 12px; border: 1px solid var(--line); }
 .answer.waiting { color: var(--muted); }
 
-.composer { display: flex; align-items: flex-end; gap: 8px; padding: 8px 8px 8px 16px; border: 1px solid var(--line); border-radius: 24px; background: #fff; }
+.composer { display: flex; align-items: flex-end; gap: 8px; padding: 8px; border: 1px solid var(--line); border-radius: 24px; background: #fff; }
 .composer:focus-within { border-color: var(--ink); }
 .composer textarea { flex: 1; max-height: 160px; padding: 7px 0; border: 0; border-radius: 0; outline: 0; background: transparent; resize: none; }
+.attach { flex: none; width: 40px; height: 40px; border-radius: 50%; }
 .send { display: grid; place-items: center; flex: none; width: 40px; height: 40px; border: 0; border-radius: 50%; background: var(--ink); color: #fff; }
 .hint { margin: 8px 0 12px; color: var(--muted); font-size: 0.8125rem; text-align: center; }
 
