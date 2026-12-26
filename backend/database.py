@@ -75,6 +75,8 @@ class Database:
         if columns and "sources" not in columns:
             conn.execute("ALTER TABLE messages ADD COLUMN sources TEXT")  # JSON list
             conn.execute("ALTER TABLE messages ADD COLUMN suggestions TEXT")  # HTML from Google
+        if columns and "feedback_note" not in columns:
+            conn.execute("ALTER TABLE messages ADD COLUMN feedback_note TEXT")
 
     @contextmanager
     def _connect(self) -> Iterator[sqlite3.Connection]:
@@ -262,13 +264,15 @@ class Database:
                 )
             return answer_id
 
-    def set_feedback(self, user_id: int, message_id: int, value: int | None) -> bool:
+    def set_feedback(
+        self, user_id: int, message_id: int, value: int | None, note: str = ""
+    ) -> bool:
         """Rate an answer: 1 good, -1 bad, None to clear."""
         with self._connect() as conn:
             cursor = conn.execute(
-                "UPDATE messages SET feedback = ? WHERE id = ? AND role = 'assistant' "
+                "UPDATE messages SET feedback = ?, feedback_note = ? WHERE id = ? AND role = 'assistant' "
                 "AND conversation_id IN (SELECT id FROM conversations WHERE user_id = ?)",
-                (value, message_id, user_id),
+                (value, note, message_id, user_id),
             )
             return cursor.rowcount == 1
 
@@ -349,3 +353,29 @@ class Database:
                 (message_id, user_id),
             ).fetchone()
             return row["suggestions"] if row else None
+
+    def get_rated_answers(self, user_id: int, value: int, limit: int = 3) -> list[dict]:
+        """The user's latest answers rated 1 (good) or -1 (bad)."""
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT m.content, m.feedback_note AS note FROM messages AS m "
+                "JOIN conversations AS c ON c.id = m.conversation_id "
+                "WHERE c.user_id = ? AND m.feedback = ? ORDER BY m.id DESC LIMIT ?",
+                (user_id, value, limit),
+            )
+            return [dict(row) for row in rows]
+
+    def search_conversations(self, user_id: int, query: str) -> list[dict]:
+        """Find the user's chats by title or message text."""
+        # % and _ are wildcards in LIKE, so escape them to search for them literally.
+        escaped = query.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        pattern = f"%{escaped}%"
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT c.id, c.title, c.project_id FROM conversations AS c "
+                "WHERE c.user_id = ? AND (c.title LIKE ? ESCAPE '\\' OR EXISTS ("
+                "SELECT 1 FROM messages AS m WHERE m.conversation_id = c.id "
+                "AND m.content LIKE ? ESCAPE '\\')) ORDER BY c.id DESC LIMIT 30",
+                (user_id, pattern, pattern),
+            )
+            return [dict(row) for row in rows]

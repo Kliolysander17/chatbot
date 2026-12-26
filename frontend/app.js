@@ -9,8 +9,42 @@ let view = 0; // changes when another chat is shown
 let projectId = null; // project of what is on screen
 let chats = [];
 let projects = [];
+let quote = ""; // selected answer text the next question is about
 let pending = []; // files chosen but not sent yet: {name, size, data}
 let busy = false;
+let username = "";
+
+// ---------- Address bar: reloading stays on the same page ----------
+
+function setRoute() {
+  let hash = "";
+  if (currentId !== null) hash = `#chat/${currentId}`;
+  else if (projectId !== null) hash = `#project/${projectId}`;
+  history.replaceState(null, "", location.pathname + hash);
+}
+
+function restore(route) {
+  const [, kind, id] = route.match(/^#(chat|project)\/(\d+)$/) ?? [];
+  if (kind === "chat" && chats.some((chat) => chat.id === Number(id))) openChat(Number(id));
+  if (kind === "project" && projects.some((item) => item.id === Number(id))) openProject(Number(id));
+}
+
+// ---------- Greeting ----------
+
+function greet() {
+  const hour = new Date().getHours();
+  const time = hour < 11 ? "Good morning" : hour < 17 ? "Good afternoon" : "Good evening";
+  const greetings = [
+    `${time}, ${username}.`,
+    `What are you curious about, ${username}?`,
+    `Ready when you are, ${username}.`,
+    `What shall we figure out today?`,
+    `Got a question, ${username}? Let's hear it.`,
+    `Where should we start?`,
+    `What's on your mind, ${username}?`,
+  ].filter((text) => text !== $("greeting").textContent);
+  $("greeting").textContent = greetings[Math.floor(Math.random() * greetings.length)];
+}
 
 // ---------- Server requests ----------
 
@@ -48,6 +82,12 @@ function setMode(next) {
 }
 
 function showAuth() {
+  $("search").value = "";
+  $("chats-heading").textContent = "Chats";
+  $("no-results").hidden = true;
+  $("project-list").hidden = false;
+  document.querySelector(".project-head").hidden = false;
+  setQuote("");
   $("search-toggle").setAttribute("aria-pressed", "false");
   pending = [];
   showPending();
@@ -69,9 +109,11 @@ async function showApp(user) {
   $("app").classList.toggle("collapsed", mobile.matches);
   $("account-name").textContent = user.username;
   $("avatar").textContent = user.username[0].toUpperCase();
-  $("greeting").textContent = `What would you like to ask, ${user.username}?`;
+  username = user.username;
+  const route = location.hash; // read it before newChat() clears it
   newChat();
   await loadSidebar();
+  restore(route);
 }
 
 $("tab-login").onclick = () => setMode("login");
@@ -103,6 +145,7 @@ async function loadSidebar() {
     ["/api/conversations", "/api/projects"].map(async (path) => (await api(path)).json()),
   );
   $("chat-list").replaceChildren(...chats.map(chatRow));
+  if ($("search").value.trim()) await runSearch();
   $("project-list").replaceChildren(...projects.map(projectRow));
   refreshPage();
   markActive();
@@ -206,6 +249,7 @@ function ask({ title, text = "", value, ok }) {
   $("dialog-ok").textContent = ok;
   input.hidden = value === undefined;
   input.value = value ?? "";
+  input.maxLength = title === "What was wrong?" ? 300 : 60;
   dialog.returnValue = "";
   dialog.showModal();
   if (value !== undefined) input.select();
@@ -416,10 +460,24 @@ function renderAnswer(element, markdown) {
   }
 }
 
+// A question may start with "> quoted text", shown as a separate block.
+function renderQuestion(element, content) {
+  element.dataset.raw = content;
+  const [, quoted, text] = content.match(/^> (.*)\n\n([\s\S]*)$/) ?? [];
+  if (quoted === undefined) {
+    element.textContent = content;
+    return;
+  }
+  const block = document.createElement("span");
+  block.className = "quoted";
+  block.textContent = quoted;
+  element.replaceChildren(block, text);
+}
+
 function addMessage(role, content) {
   const element = document.createElement("div");
   element.className = role === "user" ? "question" : "answer";
-  if (role === "user") element.textContent = content;
+  if (role === "user") renderQuestion(element, content);
   else renderAnswer(element, content);
   $("messages").append(element);
   return element;
@@ -566,7 +624,7 @@ function addSources(answer, message) {
 
 // message is a saved answer: {id, content, feedback, sources, has_suggestions}.
 function addActions(answer, message) {
-  const question = answer.previousElementSibling?.textContent ?? "";
+  const question = answer.previousElementSibling?.dataset.raw ?? "";
   const row = document.createElement("div");
   row.className = "actions";
 
@@ -581,6 +639,17 @@ function addActions(answer, message) {
         await api(`/api/messages/${message.id}/feedback`, "PUT", { value: next });
         rating = next;
         showRating();
+        if (next === -1) {
+          const note = await ask({
+            title: "What was wrong?",
+            text: "Optional. Tanya uses this to adjust its next answers for you.",
+            value: "",
+            ok: "Send",
+          });
+          if (note) {
+            await api(`/api/messages/${message.id}/feedback`, "PUT", { value: -1, note });
+          }
+        }
       } catch (error) {
         showError("chat-error", error.message);
       }
@@ -681,8 +750,11 @@ function newChat(project = null) {
   projectId = project;
   $("messages").replaceChildren();
   showError("chat-error", "");
+  setQuote("");
+  greet();
   refreshPage();
   markActive();
+  setRoute();
 }
 
 async function openChat(id) {
@@ -696,6 +768,8 @@ async function openChat(id) {
     currentId = id;
     projectId = chats.find((chat) => chat.id === id)?.project_id ?? null;
     $("messages").replaceChildren();
+    setQuote("");
+    setRoute();
     for (const message of messages) {
       if (message.files.length) $("messages").append(fileList(message.files));
       const element = addMessage(message.role, message.content);
@@ -734,12 +808,21 @@ async function send() {
   $("send").disabled = true;
   showError("chat-error", "");
   const thisView = view;
+  if (quote && !text) {
+    showError("chat-error", "Type your question about the selected text.");
+    busy = false;
+    $("send").disabled = false;
+    return;
+  }
+  const quoted = quote;
+  const message = quoted ? `> ${quoted}\n\n${text}` : text;
+  setQuote("");
   const files = pending;
   pending = [];
   showPending();
   const attached = fileList(files);
   $("messages").append(attached);
-  const question = addMessage("user", text || "Please look at the attached file.");
+  const question = addMessage("user", message || "Please look at the attached file.");
   const answer = addMessage("assistant", "Thinking...");
   answer.classList.add("waiting");
   refreshPage();
@@ -753,7 +836,7 @@ async function send() {
   let web = {};
   try {
     const response = await api("/api/chat", "POST", {
-      message: text,
+      message,
       conversation_id: currentId,
       project_id: projectId,
       files,
@@ -777,6 +860,7 @@ async function send() {
     if (savedId === null) throw new Error("The connection was cut off. Try again.");
     if (thisView === view) {
       currentId = savedId;
+      setRoute();
       addActions(answer, { id: messageId, content: reply, feedback: null, ...web });
       scrollToBottom();
     }
@@ -787,6 +871,7 @@ async function send() {
       attached.remove();
       question.remove();
       pending = files;
+      setQuote(quoted);
       showPending();
       answer.remove();
       refreshPage();
@@ -827,13 +912,70 @@ $("prompt").onkeydown = (event) => {
   }
 };
 
-for (const starter of document.querySelectorAll(".starter")) {
-  starter.onclick = () => {
-    $("prompt").value = starter.textContent + ": ";
-    $("prompt").focus();
-    resizePrompt();
-  };
+// ---------- Ask about selected text ----------
+
+function setQuote(text) {
+  quote = text;
+  $("quote-text").textContent = text;
+  $("quote-chip").hidden = !text;
+  $("quote-button").hidden = true;
 }
+
+// Shows the button when text inside one answer is selected.
+function checkSelection() {
+  const selection = window.getSelection();
+  const answerOf = (node) => (node?.nodeType === 1 ? node : node?.parentElement)?.closest(".answer");
+  const answer = answerOf(selection.anchorNode);
+  const text = selection.toString().replace(/\s+/g, " ").trim();
+  const button = $("quote-button");
+  if (!text || !answer || answer !== answerOf(selection.focusNode)) {
+    button.hidden = true;
+    return;
+  }
+  const box = selection.getRangeAt(0).getBoundingClientRect();
+  button.hidden = false;
+  button.dataset.text = text.slice(0, 1000);
+  button.style.top = `${Math.min(box.bottom + 8, window.innerHeight - 48)}px`;
+  button.style.left = `${Math.max(8, Math.min(box.left, window.innerWidth - 160))}px`;
+}
+
+document.addEventListener("selectionchange", checkSelection);
+$("scroller").addEventListener("scroll", () => ($("quote-button").hidden = true));
+$("quote-button").onmousedown = (event) => event.preventDefault(); // keep the selection
+$("quote-button").onclick = () => {
+  setQuote($("quote-button").dataset.text);
+  window.getSelection().removeAllRanges();
+  $("prompt").focus();
+};
+$("quote-remove").onclick = () => setQuote("");
+
+// ---------- Search ----------
+
+let searchTimer;
+
+async function runSearch() {
+  const query = $("search").value.trim();
+  try {
+    const found = query
+      ? await (await api(`/api/search?q=${encodeURIComponent(query)}`)).json()
+      : chats;
+    if (query !== $("search").value.trim()) return; // the user typed more meanwhile
+    $("chat-list").replaceChildren(...found.map(chatRow));
+    $("chats-heading").textContent = query ? "Results" : "Chats";
+    $("no-results").hidden = !query || found.length > 0;
+    for (const element of [document.querySelector(".project-head"), $("project-list")]) {
+      element.hidden = Boolean(query);
+    }
+    markActive();
+  } catch (error) {
+    showError("chat-error", error.message);
+  }
+}
+
+$("search").oninput = () => {
+  clearTimeout(searchTimer);
+  searchTimer = setTimeout(runSearch, 250);
+};
 
 // ---------- Sidebar and account ----------
 
@@ -863,6 +1005,7 @@ $("account-button").onclick = (event) => {
       run: async () => {
         try {
           await api("/api/logout", "POST");
+          history.replaceState(null, "", location.pathname);
           showAuth();
         } catch (error) {
           showError("chat-error", error.message);

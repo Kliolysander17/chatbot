@@ -8,7 +8,7 @@ from dataclasses import replace
 from typing import Literal
 from urllib.parse import quote, urlsplit
 
-from fastapi import Depends, FastAPI, HTTPException, Request, Response
+from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
@@ -25,6 +25,7 @@ from backend.files import (
     read_files,
 )
 from backend.gemini_client import MAX_TITLE_LENGTH, ChatError, make_title, stream_reply
+from backend.preferences import feedback_guidance
 
 logger = logging.getLogger(__name__)
 
@@ -58,6 +59,7 @@ class Project(BaseModel):
 
 class Feedback(BaseModel):
     value: Literal[1, -1] | None
+    note: str = Field(default="", max_length=300)
 
 
 class Upload(BaseModel):
@@ -153,6 +155,10 @@ def create_app(db: Database | None = None) -> FastAPI:
     def conversations(user: dict = Depends(current_user)):
         return db.list_conversations(user["id"])
 
+    @app.get("/api/search")
+    def search(q: str = Query(max_length=100), user: dict = Depends(current_user)):
+        return db.search_conversations(user["id"], q.strip())
+
     @app.get("/api/conversations/{conversation_id}/messages")
     def messages(conversation_id: int, user: dict = Depends(current_user)):
         if not db.owns_conversation(user["id"], conversation_id):
@@ -206,7 +212,7 @@ def create_app(db: Database | None = None) -> FastAPI:
 
     @app.put("/api/messages/{message_id}/feedback")
     def feedback(message_id: int, body: Feedback, user: dict = Depends(current_user)):
-        if not db.set_feedback(user["id"], message_id, body.value):
+        if not db.set_feedback(user["id"], message_id, body.value, body.note.strip()):
             raise HTTPException(404, "Message not found.")
         return {"ok": True}
 
@@ -302,6 +308,9 @@ def create_app(db: Database | None = None) -> FastAPI:
             shared = db.get_project_files(user["id"], project_id)
             config = replace(config, project_files=tuple(shared))
 
+        guidance = feedback_guidance(db, user["id"])
+        if guidance:
+            config = replace(config, system_prompt=f"{config.system_prompt}\n\n{guidance}")
         config = replace(config, web_search=body.web_search)
         history.append({"role": "user", "content": question, "files": files})
         events = _reply_events(db, config, user["id"], body.conversation_id, project_id, history)

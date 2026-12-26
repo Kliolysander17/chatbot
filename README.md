@@ -1,4 +1,4 @@
-# Q&A Chatbot
+# Tanya: a Q&A Chatbot
 
 A web-based question-and-answer chatbot powered by Gemini, with user accounts and saved chat history.
 
@@ -8,6 +8,10 @@ A web-based question-and-answer chatbot powered by Gemini, with user accounts an
 - Create, open, rename, and delete chats from a menu
 - Attach images, PDF, and text files (up to 3 files of 5 MB each)
 - Optional web search with Google, showing sources (availability depends on your Gemini tier)
+- Search chats by title or content
+- Select part of an answer and ask about it
+- Ratings adjust later answers for that user (the model itself is not trained)
+- Reloading keeps you on the same chat or project
 - Copy, rate, read aloud, and share each answer
 - Projects with their own instructions and shared files that group related chats
 - Short chat titles written by Gemini
