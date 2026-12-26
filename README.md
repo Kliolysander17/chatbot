@@ -6,9 +6,11 @@ A web-based question-and-answer chatbot powered by Gemini.
 - Replies appear gradually (streaming)
 - Chatbot behaviour is configurable in `system_prompt.txt`
 - Clear error messages
+- Chat history saved in SQLite
+- Create, open, rename, and delete chats
 
 ## Tech stack
-Python, Streamlit, Gemini
+Python, Streamlit, SQLite, Gemini
 
 ## Getting started
 Requires Python 3.10 or newer.
@@ -34,9 +36,14 @@ Add your API key and a Gemini model name to `.env`, then run:
 streamlit run frontend/app.py
 ```
 
+## Running tests
+```bash
+pytest
+```
+
 ## Screenshots
 Coming soon.
 
 ## Limitations
-- Chat history is lost when the page reloads
+- All visitors currently share one chat history
 - No login yet
