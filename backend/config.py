@@ -18,6 +18,8 @@ class Config:
     api_key: str
     model: str
     system_prompt: str
+    project_files: tuple = ()  # files shared by every chat in a project
+    web_search: bool = False
 
 
 def load_config() -> Config:

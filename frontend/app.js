@@ -48,6 +48,7 @@ function setMode(next) {
 }
 
 function showAuth() {
+  $("search-toggle").setAttribute("aria-pressed", "false");
   pending = [];
   showPending();
   stopReading();
@@ -258,6 +259,18 @@ function refreshPage() {
   $("crumb").textContent = project.name;
   $("project-title").textContent = project.name;
   $("project-instructions").textContent = project.instructions || "No instructions yet.";
+  $("project-files").replaceChildren(
+    ...project.files.map((file) => {
+      const item = document.createElement("li");
+      const remove = document.createElement("button");
+      remove.type = "button";
+      remove.textContent = "\u00d7";
+      remove.setAttribute("aria-label", `Remove ${file.name}`);
+      remove.onclick = () => removeProjectFile(project, file);
+      item.append(file.name, remove);
+      return item;
+    }),
+  );
   const inside = chats.filter((chat) => chat.project_id === project.id);
   $("project-empty").hidden = inside.length > 0;
   $("project-chats").replaceChildren(
@@ -276,6 +289,40 @@ function openProject(id) {
   newChat(id);
   if (mobile.matches) $("app").classList.add("collapsed");
 }
+
+async function removeProjectFile(project, file) {
+  const confirmed = await ask({
+    title: "Remove file?",
+    text: `"${file.name}" will be removed from this project.`,
+    ok: "Remove",
+  });
+  if (!confirmed) return;
+  try {
+    await api(`/api/projects/${project.id}/files/${file.id}`, "DELETE");
+    await loadSidebar();
+  } catch (error) {
+    showError("chat-error", error.message);
+  }
+}
+
+$("add-project-file").onclick = () => $("project-file-input").click();
+$("project-file-input").onchange = async () => {
+  const file = $("project-file-input").files[0];
+  const target = projectId;
+  $("project-file-input").value = "";
+  if (!file) return;
+  showError("chat-error", "");
+  if (file.size > MAX_FILE_BYTES) {
+    showError("chat-error", `${file.name} is larger than 5 MB.`);
+    return;
+  }
+  try {
+    await api(`/api/projects/${target}/files`, "POST", await readFile(file));
+    await loadSidebar();
+  } catch (error) {
+    showError("chat-error", error.message);
+  }
+};
 
 // Resolves to the saved project, or null when cancelled.
 function projectForm(project) {
@@ -485,7 +532,39 @@ function actionButton(icon, label, onClick) {
   return button;
 }
 
-// message is {id, content, feedback} of a saved answer.
+// Sources and Google's search suggestions under an answer that used web search.
+function addSources(answer, message) {
+  const extras = [];
+  const links = (message.sources ?? []).filter((source) => /^https?:\/\//.test(source.url));
+  if (links.length) {
+    const list = document.createElement("ul");
+    list.className = "sources";
+    list.setAttribute("aria-label", "Sources");
+    list.append(...links.map((source) => {
+      const item = document.createElement("li");
+      const link = document.createElement("a");
+      link.href = source.url;
+      link.textContent = source.title;
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      item.append(link);
+      return item;
+    }));
+    extras.push(list);
+  }
+  if (message.has_suggestions) {
+    const frame = document.createElement("iframe");
+    frame.className = "suggestions";
+    frame.title = "Google Search suggestions";
+    frame.setAttribute("sandbox", "allow-popups allow-popups-to-escape-sandbox");
+    frame.src = `/api/messages/${message.id}/suggestions`;
+    extras.push(frame);
+  }
+  answer.after(...extras);
+  return extras.at(-1) ?? answer;
+}
+
+// message is a saved answer: {id, content, feedback, sources, has_suggestions}.
 function addActions(answer, message) {
   const question = answer.previousElementSibling?.textContent ?? "";
   const row = document.createElement("div");
@@ -522,7 +601,7 @@ function addActions(answer, message) {
     actionButton("speak", "Read aloud", (button) => readAloud(answer.textContent, button)),
     actionButton("share", "Share", (button) => share(button, question, message.content)),
   );
-  answer.after(row);
+  addSources(answer, message).after(row);
 }
 
 async function copyText(text, button) {
@@ -671,18 +750,21 @@ async function send() {
   let reply = "";
   let savedId = null;
   let messageId = null;
+  let web = {};
   try {
     const response = await api("/api/chat", "POST", {
       message: text,
       conversation_id: currentId,
       project_id: projectId,
       files,
+      web_search: searching(),
     });
     await readEvents(response, (event) => {
       if (event.type === "error") throw new Error(event.message);
       if (event.type === "done") {
         savedId = event.conversation_id;
         messageId = event.message_id;
+        web = { sources: event.sources, has_suggestions: event.has_suggestions };
         attached.replaceChildren(...fileList(event.files).children);
       }
       if (event.type === "chunk") {
@@ -695,7 +777,7 @@ async function send() {
     if (savedId === null) throw new Error("The connection was cut off. Try again.");
     if (thisView === view) {
       currentId = savedId;
-      addActions(answer, { id: messageId, content: reply, feedback: null });
+      addActions(answer, { id: messageId, content: reply, feedback: null, ...web });
       scrollToBottom();
     }
     await loadSidebar();
@@ -717,6 +799,14 @@ async function send() {
     $("send").disabled = false;
   }
 }
+
+function searching() {
+  return $("search-toggle").getAttribute("aria-pressed") === "true";
+}
+
+$("search-toggle").onclick = () => {
+  $("search-toggle").setAttribute("aria-pressed", !searching());
+};
 
 function resizePrompt() {
   const prompt = $("prompt");

@@ -7,8 +7,9 @@ A web-based question-and-answer chatbot powered by Gemini, with user accounts an
 - Each user sees only their own chats
 - Create, open, rename, and delete chats from a menu
 - Attach images, PDF, and text files (up to 3 files of 5 MB each)
+- Optional web search with Google, showing sources (availability depends on your Gemini tier)
 - Copy, rate, read aloud, and share each answer
-- Projects with their own instructions that group related chats
+- Projects with their own instructions and shared files that group related chats
 - Short chat titles written by Gemini
 - Collapsible sidebar that also works on phones
 - Replies appear gradually (streaming)

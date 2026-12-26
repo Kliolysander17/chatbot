@@ -18,7 +18,12 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 from backend import auth
 from backend.config import ROOT_DIR, Config, ConfigError, load_config
 from backend.database import Database
-from backend.files import FileError, read_files
+from backend.files import (
+    MAX_PROJECT_BYTES,
+    MAX_PROJECT_FILES,
+    FileError,
+    read_files,
+)
 from backend.gemini_client import MAX_TITLE_LENGTH, ChatError, make_title, stream_reply
 
 logger = logging.getLogger(__name__)
@@ -65,6 +70,7 @@ class ChatMessage(BaseModel):
     conversation_id: int | None = None
     project_id: int | None = None  # only used when starting a new chat
     files: list[Upload] = Field(default=[], max_length=3)
+    web_search: bool = False
 
 
 def create_app(db: Database | None = None) -> FastAPI:
@@ -80,7 +86,8 @@ def create_app(db: Database | None = None) -> FastAPI:
             if urlsplit(origin).netloc != request.headers.get("host"):
                 return JSONResponse({"detail": "Request blocked."}, status_code=403)
         response = await call_next(request)
-        response.headers.update(SECURITY_HEADERS)
+        for name, value in SECURITY_HEADERS.items():
+            response.headers.setdefault(name, value)
         return response
 
     # Only answer to local addresses. Add your domain here before deploying.
@@ -184,6 +191,19 @@ def create_app(db: Database | None = None) -> FastAPI:
         headers = {"Content-Disposition": f"{how}; filename*=UTF-8''{quote(file['name'])}"}
         return Response(file["data"], media_type=file["mime_type"], headers=headers)
 
+    @app.get("/api/messages/{message_id}/suggestions")
+    def suggestions(message_id: int, user: dict = Depends(current_user)):
+        html = db.get_suggestions(user["id"], message_id)
+        if not html:
+            raise HTTPException(404, "Not found.")
+        # Google's snippet needs inline styles. It is framed in a sandbox with no scripts.
+        policy = "default-src 'none'; style-src 'unsafe-inline'; img-src data:; "
+        return Response(
+            '<base target="_blank">' + html,
+            media_type="text/html",
+            headers={"Content-Security-Policy": policy + "frame-ancestors 'self'"},
+        )
+
     @app.put("/api/messages/{message_id}/feedback")
     def feedback(message_id: int, body: Feedback, user: dict = Depends(current_user)):
         if not db.set_feedback(user["id"], message_id, body.value):
@@ -196,9 +216,38 @@ def create_app(db: Database | None = None) -> FastAPI:
             raise HTTPException(400, "The project needs a name.")
         return name
 
+    def file_names(user_id: int, project_id: int) -> list[dict]:
+        files = db.get_project_files(user_id, project_id)
+        return [{"id": file["id"], "name": file["name"]} for file in files]
+
     @app.get("/api/projects")
     def projects(user: dict = Depends(current_user)):
-        return db.list_projects(user["id"])
+        return [
+            project | {"files": file_names(user["id"], project["id"])}
+            for project in db.list_projects(user["id"])
+        ]
+
+    @app.post("/api/projects/{project_id}/files")
+    def add_project_file(project_id: int, body: Upload, user: dict = Depends(current_user)):
+        if db.get_project(user["id"], project_id) is None:
+            raise HTTPException(404, "Project not found.")
+        try:
+            file = read_files([(body.name, body.data)])[0]
+        except FileError as error:
+            raise HTTPException(400, str(error)) from error
+        existing = db.get_project_files(user["id"], project_id)
+        if len(existing) >= MAX_PROJECT_FILES:
+            raise HTTPException(400, f"A project can hold {MAX_PROJECT_FILES} files.")
+        if sum(len(item["data"]) for item in existing) + len(file["data"]) > MAX_PROJECT_BYTES:
+            raise HTTPException(400, "Project files can total at most 10 MB.")
+        db.add_project_file(user["id"], project_id, file)
+        return file_names(user["id"], project_id)
+
+    @app.delete("/api/projects/{project_id}/files/{file_id}")
+    def delete_project_file(project_id: int, file_id: int, user: dict = Depends(current_user)):
+        if not db.delete_project_file(user["id"], project_id, file_id):
+            raise HTTPException(404, "File not found.")
+        return {"ok": True}
 
     @app.post("/api/projects")
     def create_project(body: Project, user: dict = Depends(current_user)):
@@ -249,7 +298,11 @@ def create_app(db: Database | None = None) -> FastAPI:
         if project and project["instructions"]:
             prompt = f"{config.system_prompt}\n\nProject instructions:\n{project['instructions']}"
             config = replace(config, system_prompt=prompt)
+        if project:
+            shared = db.get_project_files(user["id"], project_id)
+            config = replace(config, project_files=tuple(shared))
 
+        config = replace(config, web_search=body.web_search)
         history.append({"role": "user", "content": question, "files": files})
         events = _reply_events(db, config, user["id"], body.conversation_id, project_id, history)
         return StreamingResponse(events, media_type="application/x-ndjson")
@@ -273,8 +326,12 @@ def _reply_events(
 
     question, files = history[-1]["content"], history[-1]["files"]
     chunks = []
+    web = None
     try:
         for chunk in stream_reply(config, history):
+            if isinstance(chunk, dict):  # sources from web search
+                web = chunk
+                continue
             chunks.append(chunk)
             yield line(type="chunk", text=chunk)
     except ChatError as error:
@@ -288,13 +345,18 @@ def _reply_events(
         if conversation_id is None:
             title = make_title(config, question, answer)
             conversation_id = db.create_conversation(user_id, title, project_id)
-        message_id = db.add_exchange(user_id, conversation_id, question, answer, files)
+        message_id = db.add_exchange(user_id, conversation_id, question, answer, files, web)
     except sqlite3.Error:
         logger.exception("Could not save the reply")
     if message_id:
-        saved = db.get_messages(user_id, conversation_id)[-2]["files"]
+        question_saved, answer_saved = db.get_messages(user_id, conversation_id)[-2:]
         yield line(
-            type="done", conversation_id=conversation_id, message_id=message_id, files=saved
+            type="done",
+            conversation_id=conversation_id,
+            message_id=message_id,
+            files=question_saved["files"],
+            sources=answer_saved["sources"],
+            has_suggestions=answer_saved["has_suggestions"],
         )
     else:
         yield line(type="error", message="The reply could not be saved.")

@@ -1,5 +1,6 @@
 """SQLite storage. Every query uses ? parameters to prevent SQL injection."""
 
+import json
 import sqlite3
 from collections.abc import Iterator
 from contextlib import contextmanager
@@ -35,6 +36,13 @@ CREATE TABLE IF NOT EXISTS attachments (
     mime_type TEXT NOT NULL,
     data BLOB NOT NULL
 );
+CREATE TABLE IF NOT EXISTS project_files (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    project_id INTEGER NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    name TEXT NOT NULL,
+    mime_type TEXT NOT NULL,
+    data BLOB NOT NULL
+);
 CREATE TABLE IF NOT EXISTS sessions (
     token_hash TEXT PRIMARY KEY,
     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
@@ -64,6 +72,9 @@ class Database:
         columns = [row["name"] for row in conn.execute("PRAGMA table_info(messages)")]
         if columns and "feedback" not in columns:
             conn.execute("ALTER TABLE messages ADD COLUMN feedback INTEGER")
+        if columns and "sources" not in columns:
+            conn.execute("ALTER TABLE messages ADD COLUMN sources TEXT")  # JSON list
+            conn.execute("ALTER TABLE messages ADD COLUMN suggestions TEXT")  # HTML from Google
 
     @contextmanager
     def _connect(self) -> Iterator[sqlite3.Connection]:
@@ -227,6 +238,7 @@ class Database:
         question: str,
         answer: str,
         files: list[dict] | None = None,
+        web: dict | None = None,
     ) -> int | None:
         """Save a question and answer together. Return the answer's id, or None if not allowed."""
         with self._connect() as conn:
@@ -242,7 +254,13 @@ class Database:
                 "INSERT INTO attachments (message_id, name, mime_type, data) VALUES (?, ?, ?, ?)",
                 [(question_id, f["name"], f["mime_type"], f["data"]) for f in files or []],
             )
-            return conn.execute(insert, (conversation_id, "assistant", answer)).lastrowid
+            answer_id = conn.execute(insert, (conversation_id, "assistant", answer)).lastrowid
+            if web:
+                conn.execute(
+                    "UPDATE messages SET sources = ?, suggestions = ? WHERE id = ?",
+                    (json.dumps(web["sources"]), web["suggestions"], answer_id),
+                )
+            return answer_id
 
     def set_feedback(self, user_id: int, message_id: int, value: int | None) -> bool:
         """Rate an answer: 1 good, -1 bad, None to clear."""
@@ -260,9 +278,10 @@ class Database:
         """Return the messages with their files. File contents only if with_data is True."""
         with self._connect() as conn:
             messages = [
-                dict(row) | {"files": []}
+                dict(row) | {"files": [], "sources": json.loads(row["sources"] or "[]")}
                 for row in conn.execute(
-                    "SELECT m.id, m.role, m.content, m.feedback FROM messages AS m "
+                    "SELECT m.id, m.role, m.content, m.feedback, m.sources, "
+                    "COALESCE(m.suggestions, '') != '' AS has_suggestions FROM messages AS m "
                     "JOIN conversations AS c ON c.id = m.conversation_id "
                     "WHERE c.id = ? AND c.user_id = ? ORDER BY m.id",
                     (conversation_id, user_id),
@@ -292,3 +311,41 @@ class Database:
                 (attachment_id, user_id),
             ).fetchone()
             return dict(row) if row else None
+
+    def add_project_file(self, user_id: int, project_id: int, file: dict) -> bool:
+        with self._connect() as conn:
+            cursor = conn.execute(
+                "INSERT INTO project_files (project_id, name, mime_type, data) "
+                "SELECT id, ?, ?, ? FROM projects WHERE id = ? AND user_id = ?",
+                (file["name"], file["mime_type"], file["data"], project_id, user_id),
+            )
+            return cursor.rowcount == 1
+
+    def get_project_files(self, user_id: int, project_id: int) -> list[dict]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT f.id, f.name, f.mime_type, f.data FROM project_files AS f "
+                "JOIN projects AS p ON p.id = f.project_id "
+                "WHERE p.id = ? AND p.user_id = ? ORDER BY f.id",
+                (project_id, user_id),
+            )
+            return [dict(row) for row in rows]
+
+    def delete_project_file(self, user_id: int, project_id: int, file_id: int) -> bool:
+        with self._connect() as conn:
+            cursor = conn.execute(
+                "DELETE FROM project_files WHERE id = ? AND project_id IN "
+                "(SELECT id FROM projects WHERE id = ? AND user_id = ?)",
+                (file_id, project_id, user_id),
+            )
+            return cursor.rowcount == 1
+
+    def get_suggestions(self, user_id: int, message_id: int) -> str | None:
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT m.suggestions FROM messages AS m "
+                "JOIN conversations AS c ON c.id = m.conversation_id "
+                "WHERE m.id = ? AND c.user_id = ?",
+                (message_id, user_id),
+            ).fetchone()
+            return row["suggestions"] if row else None

@@ -68,19 +68,30 @@ def _explain(error: Exception) -> str:
     return "The request failed. Check your internet connection, then try again."
 
 
-def stream_reply(config: Config, history: list[dict]) -> Iterator[str]:
-    """Send the chat history and yield the reply chunk by chunk."""
+def stream_reply(config: Config, history: list[dict]) -> Iterator[str | dict]:
+    """Send the chat history and yield the reply chunk by chunk.
+
+    With web search, the last item is a dict: {"sources": [...], "suggestions": html}.
+    """
     try:
         client = genai.Client(api_key=config.api_key)
+        steps = _to_steps(history)
+        if config.project_files:
+            shared = [_file_block(file) for file in config.project_files]
+            steps[0]["content"] = shared + steps[0]["content"]
+        options = {"tools": [{"type": "google_search"}]} if config.web_search else {}
         stream = client.interactions.create(
+            **options,
             model=config.model,
-            input=_to_steps(history),
+            input=steps,
             system_instruction=config.system_prompt,
             stream=True,
             store=False,  # do not store the conversation on Google's servers
         )
 
         received_text = False
+        sources = {}  # url -> title, without duplicates
+        suggestions = ""
         for event in stream:
             if event.event_type == "error":
                 logger.error("Gemini returned an error: %s", event.error)
@@ -88,14 +99,32 @@ def stream_reply(config: Config, history: list[dict]) -> Iterator[str]:
             if event.event_type == "step.delta" and event.delta.type == "text":
                 received_text = True
                 yield event.delta.text
+            elif event.event_type == "step.delta" and event.delta.type == "text_annotation_delta":
+                for note in event.delta.annotations or []:
+                    if note.type == "url_citation" and note.url:
+                        sources[note.url] = note.title or note.url
+            elif event.event_type == "step.delta" and event.delta.type == "google_search_result":
+                for result in event.delta.result:
+                    suggestions = result.search_suggestions or suggestions
 
         if not received_text:
             raise ChatError("Gemini sent no reply. Try rephrasing your question.")
+        if sources or suggestions:
+            yield {
+                "sources": [{"url": url, "title": title} for url, title in sources.items()],
+                "suggestions": suggestions,
+            }
     except ChatError:
         raise
     except Exception as error:
         logger.exception("Request to Gemini failed")
-        raise ChatError(_explain(error)) from error
+        message = _explain(error)
+        if config.web_search and getattr(error, "status_code", None) in (400, 403, 429):
+            message = (
+                "Gemini rejected the web search. It may not be included in your free tier, "
+                "or the quota is used up. Turn off web search and try again."
+            )
+        raise ChatError(message) from error
 
 
 def make_title(config: Config, question: str, answer: str) -> str:

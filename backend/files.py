@@ -6,6 +6,8 @@ from pathlib import PurePosixPath
 
 MAX_FILES = 3
 MAX_FILE_BYTES = 5 * 1024 * 1024
+MAX_PROJECT_FILES = 5
+MAX_PROJECT_BYTES = 10 * 1024 * 1024
 TEXT_EXTENSIONS = {".txt", ".md", ".csv", ".json", ".py", ".js", ".html", ".css", ".sql"}
 
 

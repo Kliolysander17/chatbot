@@ -165,9 +165,16 @@ ul { margin: 0; padding: 0; list-style: none; }
 .files li button { padding: 0 0 0 4px; border: 0; background: transparent; font-size: 1rem; }
 .files a { color: var(--ink); }
 .files img { display: block; max-width: 220px; max-height: 180px; border-radius: 8px; }
-#pending:not(:empty) { margin-bottom: 8px; }
+#pending:not(:empty), #project-files:not(:empty) { margin-bottom: 8px; }
 #messages .files { justify-content: flex-end; margin-top: 24px; }
 #messages .files + .question { margin-top: 8px; }
+
+/* Web search */
+#search-toggle[aria-pressed="true"] { background: var(--lavender); color: var(--ink); }
+.sources { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0; }
+.sources a { display: block; padding: 4px 12px; border-radius: 999px; background: var(--card); color: var(--ink); font-size: 0.8125rem; text-decoration: none; }
+.sources a:hover { background: var(--strong); }
+.suggestions { width: 100%; height: 72px; border: 0; }
 
 /* Buttons under an answer */
 .actions { display: flex; gap: 2px; margin: 4px 0 8px -8px; color: var(--muted); }
