@@ -1,0 +1,37 @@
+"""Load settings from the .env file and system_prompt.txt."""
+
+import os
+from dataclasses import dataclass
+from pathlib import Path
+
+from dotenv import load_dotenv
+
+ROOT_DIR = Path(__file__).resolve().parent.parent
+
+
+class ConfigError(Exception):
+    """A required setting is missing."""
+
+
+@dataclass(frozen=True)
+class Config:
+    api_key: str
+    model: str
+    system_prompt: str
+
+
+def load_config() -> Config:
+    load_dotenv(ROOT_DIR / ".env", override=True)
+    api_key = os.getenv("GEMINI_API_KEY", "").strip()
+    model = os.getenv("GEMINI_MODEL", "").strip()
+
+    if not api_key:
+        raise ConfigError("GEMINI_API_KEY is missing from the .env file.")
+    if not model:
+        raise ConfigError("GEMINI_MODEL is missing from the .env file.")
+
+    prompt_file = ROOT_DIR / "system_prompt.txt"
+    if not prompt_file.exists():
+        raise ConfigError("system_prompt.txt was not found.")
+
+    return Config(api_key, model, prompt_file.read_text(encoding="utf-8").strip())
