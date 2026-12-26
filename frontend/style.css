@@ -1,0 +1,16 @@
+/* Keep lines short enough to read comfortably. */
+.block-container {
+    max-width: 46rem;
+}
+
+/* Questions: a highlighted bubble on the right. Answers stay as plain text. */
+[class*="st-key-question_"] {
+    width: fit-content;
+    max-width: 85%;
+    margin-left: auto;
+    padding: 0.7rem 1.1rem;
+    background: #ffe27a;
+    color: #14213d;
+    border-radius: 1.1rem 1.1rem 0.25rem 1.1rem;
+    overflow-wrap: anywhere;
+}

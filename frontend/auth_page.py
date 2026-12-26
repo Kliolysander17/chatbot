@@ -9,6 +9,8 @@ from backend.database import Database
 
 
 def render_auth_page(db: Database) -> None:
+    st.title("Q&A Chatbot", anchor=False)
+    st.write("Ask questions, get answers, and keep every chat for later.")
     login_tab, signup_tab = st.tabs(["Log in", "Sign up"])
     with login_tab:
         _render_form(db, "login", "Log in", log_in)

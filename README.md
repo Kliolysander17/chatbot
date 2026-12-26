@@ -1,21 +1,27 @@
 # Q&A Chatbot
 
-A web-based question-and-answer chatbot powered by Gemini.
+A web-based question-and-answer chatbot powered by Gemini, with user accounts and saved chat history.
 
 ## Features
-- Sign up, log in, and log out (passwords hashed with bcrypt)
+- Sign up, log in, and log out, with passwords hashed using bcrypt
 - Each user sees only their own chats
+- Create, open, rename, and delete chats
 - Replies appear gradually (streaming)
 - Chatbot behaviour is configurable in `system_prompt.txt`
-- Clear error messages
-- Chat history saved in SQLite
-- Create, open, rename, and delete chats
+- Clear messages for empty input, wrong login, exhausted quota, and failed requests
 
 ## Tech stack
-Python, Streamlit, SQLite, bcrypt, Gemini
+Python, Streamlit, SQLite, bcrypt, Gemini (official `google-genai` SDK), pytest
+
+## Project structure
+```
+backend/    configuration, authentication, database, Gemini API
+frontend/   Streamlit pages and styling
+tests/      automated tests
+```
 
 ## Getting started
-Requires Python 3.10 or newer.
+Requires Python 3.10 or newer and a Gemini API key from [Google AI Studio](https://aistudio.google.com/apikey).
 
 Windows:
 ```bash
@@ -33,7 +39,7 @@ pip install -r requirements.txt
 cp .env.example .env
 ```
 
-Add your API key and a Gemini model name to `.env`, then run:
+Add your API key and a Gemini model name to `.env`, then run this from the project folder:
 ```bash
 streamlit run frontend/app.py
 ```
@@ -42,11 +48,21 @@ streamlit run frontend/app.py
 ```bash
 pytest
 ```
+The tests use a temporary database and never call the real API.
 
 ## Screenshots
-Coming soon.
+_Coming soon._
+
+<!--
+Save images in docs/screenshots/, then move these lines outside the comment:
+![Login page](docs/screenshots/login.png)
+![Chat page](docs/screenshots/chat.png)
+-->
 
 ## Limitations
 - Reloading the page logs you out
 - No password reset
 - No limit on failed login attempts
+- Built for local use; a public deployment needs HTTPS and persistent storage
+- Long chats send their full history with every question, which uses more quota
+- On the Gemini free tier, Google may use prompts and replies to improve its products

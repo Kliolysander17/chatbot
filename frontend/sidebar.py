@@ -23,7 +23,7 @@ def render_sidebar(db: Database, user: dict) -> None:
         st.write(f"Signed in as **{user['username']}**")
         st.button("Log out", width="stretch", on_click=_log_out)
         st.divider()
-        st.button("New chat", width="stretch", type="primary", on_click=_open, args=(None,))
+        st.button("New chat", width="stretch", on_click=_open, args=(None,))
 
         for conversation in db.list_conversations(user_id):
             st.button(
@@ -36,12 +36,12 @@ def render_sidebar(db: Database, user: dict) -> None:
             )
 
         if current_id is not None:
-            st.divider()
-            _render_actions(db, user_id, current_id)
+            with st.expander("Chat options"):
+                _render_actions(db, user_id, current_id)
 
 
 def _render_actions(db: Database, user_id: int, conversation_id: int) -> None:
-    with st.form(f"rename_{conversation_id}", clear_on_submit=True):
+    with st.form(f"rename_{conversation_id}", clear_on_submit=True, border=False):
         title = st.text_input("New name", max_chars=MAX_TITLE_LENGTH)
         if st.form_submit_button("Rename chat", width="stretch"):
             if title.strip():
