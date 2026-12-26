@@ -10,7 +10,7 @@ def db(tmp_path):
 
 @pytest.fixture
 def users(db):
-    return db.get_or_create_user("alice", "hash-a"), db.get_or_create_user("bob", "hash-b")
+    return db.create_user("alice", "hash-a"), db.create_user("bob", "hash-b")
 
 
 def test_messages_are_saved_in_order(db, users):

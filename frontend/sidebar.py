@@ -1,4 +1,4 @@
-"""Sidebar: create, open, rename, and delete conversations."""
+"""Sidebar: account, and create, open, rename, and delete conversations."""
 
 import streamlit as st
 
@@ -11,10 +11,18 @@ def _open(conversation_id: int | None) -> None:
     st.session_state.conversation_id = conversation_id
 
 
-def render_sidebar(db: Database, user_id: int) -> None:
+def _log_out() -> None:
+    st.session_state.clear()  # removes the user and the open chat
+
+
+def render_sidebar(db: Database, user: dict) -> None:
+    user_id = user["id"]
     current_id = st.session_state.conversation_id
 
     with st.sidebar:
+        st.write(f"Signed in as **{user['username']}**")
+        st.button("Log out", width="stretch", on_click=_log_out)
+        st.divider()
         st.button("New chat", width="stretch", type="primary", on_click=_open, args=(None,))
 
         for conversation in db.list_conversations(user_id):

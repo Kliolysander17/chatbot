@@ -46,14 +46,25 @@ class Database:
         finally:
             conn.close()
 
-    def get_or_create_user(self, username: str, password_hash: str) -> int:
+    def create_user(self, username: str, password_hash: str) -> int | None:
+        """Return the new user's id, or None if the username is taken."""
+        try:
+            with self._connect() as conn:
+                cursor = conn.execute(
+                    "INSERT INTO users (username, password_hash) VALUES (?, ?)",
+                    (username, password_hash),
+                )
+                return cursor.lastrowid
+        except sqlite3.IntegrityError:
+            return None
+
+    def get_user(self, username: str) -> dict | None:
         with self._connect() as conn:
-            conn.execute(
-                "INSERT OR IGNORE INTO users (username, password_hash) VALUES (?, ?)",
-                (username, password_hash),
-            )
-            row = conn.execute("SELECT id FROM users WHERE username = ?", (username,)).fetchone()
-            return row["id"]
+            row = conn.execute(
+                "SELECT id, username, password_hash FROM users WHERE username = ?",
+                (username,),
+            ).fetchone()
+            return dict(row) if row else None
 
     def create_conversation(self, user_id: int, title: str) -> int:
         with self._connect() as conn:

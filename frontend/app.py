@@ -13,6 +13,7 @@ sys.path.insert(0, str(ROOT_DIR))
 from backend.config import ConfigError, load_config  # noqa: E402
 from backend.database import Database  # noqa: E402
 from backend.gemini_client import ChatError, stream_reply  # noqa: E402
+from frontend.auth_page import render_auth_page  # noqa: E402
 from frontend.sidebar import MAX_TITLE_LENGTH, render_sidebar  # noqa: E402
 
 st.set_page_config(page_title="Q&A Chatbot", page_icon="💬")
@@ -21,8 +22,6 @@ st.title("Q&A Chatbot")
 try:
     config = load_config()
     db = Database(ROOT_DIR / "data" / "chatbot.db")
-    # Temporary single user until login is added. "!" is not a usable password hash.
-    user_id = db.get_or_create_user("_local", "!")
 except ConfigError as error:
     st.error(str(error))
     st.stop()
@@ -30,8 +29,14 @@ except (sqlite3.Error, OSError):
     st.error("The database could not be opened. Check the data folder.")
     st.stop()
 
+if "user" not in st.session_state:
+    render_auth_page(db)
+    st.stop()
+
+user = st.session_state.user
+user_id = user["id"]
 st.session_state.setdefault("conversation_id", None)
-render_sidebar(db, user_id)
+render_sidebar(db, user)
 
 conversation_id = st.session_state.conversation_id
 messages = db.get_messages(user_id, conversation_id) if conversation_id is not None else []

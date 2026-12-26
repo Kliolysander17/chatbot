@@ -3,6 +3,8 @@
 A web-based question-and-answer chatbot powered by Gemini.
 
 ## Features
+- Sign up, log in, and log out (passwords hashed with bcrypt)
+- Each user sees only their own chats
 - Replies appear gradually (streaming)
 - Chatbot behaviour is configurable in `system_prompt.txt`
 - Clear error messages
@@ -10,7 +12,7 @@ A web-based question-and-answer chatbot powered by Gemini.
 - Create, open, rename, and delete chats
 
 ## Tech stack
-Python, Streamlit, SQLite, Gemini
+Python, Streamlit, SQLite, bcrypt, Gemini
 
 ## Getting started
 Requires Python 3.10 or newer.
@@ -45,5 +47,6 @@ pytest
 Coming soon.
 
 ## Limitations
-- All visitors currently share one chat history
-- No login yet
+- Reloading the page logs you out
+- No password reset
+- No limit on failed login attempts
