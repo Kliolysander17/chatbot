@@ -22,6 +22,14 @@ class Config:
     web_search: bool = False
 
 
+def load_google_keys() -> tuple[str, str] | None:
+    """Google login is optional. None means it is not set up."""
+    load_dotenv(ROOT_DIR / ".env", override=True)
+    client_id = os.getenv("GOOGLE_CLIENT_ID", "").strip()
+    secret = os.getenv("GOOGLE_CLIENT_SECRET", "").strip()
+    return (client_id, secret) if client_id and secret else None
+
+
 def load_config() -> Config:
     load_dotenv(ROOT_DIR / ".env", override=True)
     api_key = os.getenv("GEMINI_API_KEY", "").strip()

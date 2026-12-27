@@ -7,6 +7,7 @@
   <link rel="icon" href="logo.svg" type="image/svg+xml">
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap">
   <link rel="stylesheet" href="style.css">
+  <script src="theme.js"></script>
   <script src="vendor/marked.js" defer></script>
   <script src="vendor/purify.js" defer></script>
   <script src="app.js" defer></script>
@@ -14,10 +15,10 @@
 <body>
   <svg hidden>
     <symbol id="i-logo" viewBox="0 0 512 512">
-  <path fill="#FF6A3D" d="M432 40V256H188A108 108 0 0 1 188 40Z"/>
-  <path fill="#4B3FD6" d="M80 472V256H324A108 108 0 0 1 324 472Z"/>
-  <circle cx="188" cy="148" r="34" fill="#FFF4E0"/>
-  <circle cx="324" cy="364" r="34" fill="#FFF4E0"/>
+  <path fill="#B8A4ED" d="M432 40V256H188A108 108 0 0 1 188 40Z"/>
+  <path fill="#FFB084" d="M80 472V256H324A108 108 0 0 1 324 472Z"/>
+  <circle cx="188" cy="148" r="34" fill="#1A3A3A"/>
+  <circle cx="324" cy="364" r="34" fill="#1A3A3A"/>
     </symbol>
     <symbol id="i-panel" viewBox="0 0 24 24"><path d="M4 8h16M4 16h10"/></symbol>
     <symbol id="i-pencil" viewBox="0 0 24 24"><path d="M4 20l1-4L16 5l3 3L8 19z" fill="currentColor" fill-opacity=".18"/><path d="M13 20h7"/></symbol>
@@ -52,6 +53,7 @@
       <label>Password <input id="password" type="password" autocomplete="current-password" maxlength="100"></label>
       <p id="auth-error" class="error" role="alert" hidden></p>
       <button id="auth-submit" class="button primary">Log in</button>
+      <a class="button google" href="/api/auth/google/start"><span id="google-logo" class="google-logo" hidden><img alt="" width="40" height="40"></span>Continue with Google</a>
     </form>
   </main>
 
@@ -69,7 +71,10 @@
           <button id="new-project" class="icon-button" aria-label="New project"><svg class="icon"><use href="#i-plus"/></svg></button>
         </div>
         <ul id="project-list"></ul>
-        <div class="nav-head"><h2 id="chats-heading">Chats</h2></div>
+        <div class="nav-head">
+          <h2 id="chats-heading">Chats</h2>
+          <button id="chats-menu" class="icon-button" aria-label="Chat list options" aria-haspopup="true"><svg class="icon"><use href="#i-dots"/></svg></button>
+        </div>
         <ul id="chat-list"></ul>
         <p id="no-results" hidden>No chats match.</p>
       </nav>
@@ -82,7 +87,6 @@
 
     <section class="chat">
       <button id="open-sidebar" class="icon-button open-sidebar" aria-label="Show sidebar"><svg class="icon"><use href="#i-panel"/></svg></button>
-      <button id="manage-chats" class="chip-button manage-chats">All chats</button>
       <div id="scroller" class="scroller">
         <div class="column">
           <div id="welcome">

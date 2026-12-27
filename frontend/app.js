@@ -14,6 +14,7 @@ let pending = []; // files chosen but not sent yet: {name, size, data}
 let busy = false;
 let username = "";
 let hasEmail = false;
+let hasGoogle = false;
 
 // ---------- Address bar: reloading stays on the same page ----------
 
@@ -117,6 +118,7 @@ async function showApp(user) {
   username = user.username;
   // Accounts made before email login can add one from the account menu.
   hasEmail = Boolean(user.email);
+  hasGoogle = Boolean(user.google);
   const route = location.hash; // read it before newChat() clears it
   newChat();
   await loadSidebar();
@@ -1010,6 +1012,11 @@ $("account-button").onclick = (event) => {
   event.stopPropagation();
   const items = [];
   if (!hasEmail) items.push({ label: "Add email", run: addEmail });
+  if (!hasGoogle) {
+    items.push({ label: "Connect Google", run: () => location.assign("/api/auth/google/start") });
+  }
+  const dark = document.documentElement.dataset.theme === "dark";
+  items.push({ label: dark ? "Light mode" : "Dark mode", run: () => setTheme(dark ? "light" : "dark") });
   showMenu($("account-button"), [
     ...items,
     {
@@ -1026,6 +1033,15 @@ $("account-button").onclick = (event) => {
     },
   ]);
 };
+
+function setTheme(theme) {
+  document.documentElement.dataset.theme = theme;
+  try {
+    localStorage.setItem("theme", theme);
+  } catch {
+    // The choice then lasts until the page is reloaded.
+  }
+}
 
 async function addEmail() {
   const email = await ask({
@@ -1079,10 +1095,10 @@ function fillManageList() {
   updateSelection();
 }
 
-$("manage-chats").onclick = () => {
+function openManage() {
   fillManageList();
   $("manage-dialog").showModal();
-};
+}
 $("manage-close").onclick = () => $("manage-dialog").close();
 $("select-all").onchange = () => {
   for (const box of $("manage-list").querySelectorAll("input")) box.checked = $("select-all").checked;
@@ -1107,10 +1123,40 @@ $("delete-selected").onclick = async () => {
   }
 };
 
+$("chats-menu").onclick = (event) => {
+  event.stopPropagation();
+  showMenu($("chats-menu"), [{ label: "All chats", run: openManage }]);
+};
+
+// google-g.svg is Google's official icon button, unchanged. CSS shows only the G.
+const googleLogo = new Image();
+googleLogo.onload = () => {
+  $("google-logo").querySelector("img").src = googleLogo.src;
+  $("google-logo").hidden = false;
+}
+googleLogo.src = "google-g.svg";
+
 // ---------- Start ----------
+
+// The server sends a short code back after a Google login that did not work.
+const GOOGLE_ERRORS = {
+  unset: "Google login is not set up. Add the Google client ID and secret to .env.",
+  cancelled: "Google login was cancelled.",
+  failed: "Google login failed. Try again.",
+  exists: "This email already has an account. Log in with your password, then choose Connect Google.",
+  taken: "That Google account is already connected to another account.",
+};
+const googleError = GOOGLE_ERRORS[new URLSearchParams(location.search).get("google")];
+if (googleError) history.replaceState(null, "", location.pathname);
 
 setMode("login");
 api("/api/me")
   .then((response) => response.json())
-  .then(showApp)
-  .catch(showAuth);
+  .then(async (user) => {
+    await showApp(user);
+    if (googleError) showError("chat-error", googleError);
+  })
+  .catch(() => {
+    showAuth();
+    if (googleError) showError("auth-error", googleError);
+  });

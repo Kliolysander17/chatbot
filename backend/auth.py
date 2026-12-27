@@ -73,6 +73,40 @@ def log_in(db: Database, username: str, password: str) -> dict:
     return {"id": user["id"], "username": user["username"]}
 
 
+def google_log_in(db: Database, sub: str, email: str, link_to: int | None = None) -> dict:
+    """Return the account for a Google identity, creating or connecting one.
+
+    link_to is the logged-in user who chose "Connect Google". An existing account
+    is never connected just because its email matches: our emails are not
+    verified, so someone else could have registered with that address.
+    """
+    user = db.get_user_by_google(sub)
+    if link_to is not None:
+        if user and user["id"] == link_to:
+            return user
+        if user or not db.link_google(link_to, sub, email):
+            raise AuthError("taken")
+        return db.get_user_by_google(sub)
+    if user:
+        return user
+    if db.get_user_by_email(email):
+        raise AuthError("exists")
+
+    base = re.sub(r"[^A-Za-z0-9_]", "", email.split("@")[0]).lstrip("_")[:24]
+    if len(base) < 3:
+        base = "user"
+    # The account has a random password that nobody knows.
+    password_hash = bcrypt.hashpw(secrets.token_urlsafe(32).encode(), bcrypt.gensalt()).decode()
+    username, number = base, 1
+    while db.get_user(username):
+        number += 1
+        username = f"{base}{number}"
+    user_id = db.create_user(username, password_hash, email)
+    if user_id is None or not db.link_google(user_id, sub, email):
+        raise AuthError("failed")
+    return {"id": user_id, "username": username}
+
+
 def _hash_token(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
 

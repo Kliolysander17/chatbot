@@ -1,19 +1,35 @@
 :root {
-  /* Taken from the Stod logo: orange, indigo, and cream. */
-  --orange: #ff6a3d;
-  --indigo: #4b3fd6;
-  --night: #221b63;
-  --night-hover: #352c86;
-  --canvas: #fffaf1;
-  --surface: #fff4e0;
-  --card: #fbeed6;
-  --strong: #f3e0be;
-  --ink: #17123d;
-  --body: #38335a;
-  --muted: #6b6689;
-  --line: #eadfc8;
-  --lavender: #d9d5ff;
+  color-scheme: light;
+  --primary: #1f3b36;
+  --on-primary: #fff;
+  --canvas: #fdfcf9;
+  --field: #fff;
+  --sidebar: #f4f2ec;
+  --card: #f0ede5;
+  --strong: #e7e3d8;
+  --ink: #191a19;
+  --body: #3b3d3b;
+  --muted: #6b6e6a;
+  --line: #e5e2d9;
+  --accent: #8b78c9; /* a quieter version of the logo's lavender */
   --error: #b42318;
+}
+
+:root[data-theme="dark"] {
+  color-scheme: dark;
+  --primary: #e8e6df;
+  --on-primary: #161817;
+  --canvas: #161817;
+  --field: #1f2221;
+  --sidebar: #101211;
+  --card: #222524;
+  --strong: #2d3130;
+  --ink: #f1efe9;
+  --body: #d0cec7;
+  --muted: #999d98;
+  --line: #2f3332;
+  --accent: #b8a4ed;
+  --error: #ff8a80;
 }
 
 * { box-sizing: border-box; }
@@ -57,7 +73,7 @@ button:disabled { cursor: default; opacity: 0.45; }
   font-size: 0.875rem;
   font-weight: 600;
 }
-.primary { background: var(--indigo); border-color: var(--indigo); color: #fff; }
+.primary { background: var(--primary); border-color: var(--primary); color: var(--on-primary); }
 .secondary { background: var(--canvas); color: var(--ink); }
 
 .icon-button {
@@ -109,32 +125,33 @@ input { width: 100%; height: 44px; padding: 0 16px; }
   width: 280px;
   flex: none;
   padding: 16px 12px 12px;
-  background: var(--night);
-  color: #fff4e0;
+  border-right: 1px solid var(--line);
+  background: var(--sidebar);
+  color: var(--ink);
 }
 .sidebar-top { display: flex; align-items: center; justify-content: space-between; padding-left: 4px; }
 .brand { display: flex; align-items: center; gap: 10px; font-size: 1.25rem; font-weight: 600; letter-spacing: -0.03em; }
 .logo { width: 28px; height: 28px; flex: none; }
 .logo.large { width: 56px; height: 56px; margin-bottom: 20px; }
-.new-chat { flex: none; background: var(--orange); border-color: var(--orange); color: var(--ink); }
-.search { display: flex; align-items: center; gap: 8px; padding: 0 12px; border-radius: 12px; background: var(--night-hover); }
+.new-chat { flex: none; background: var(--primary); border-color: var(--primary); color: var(--on-primary); }
+.search { display: flex; align-items: center; gap: 8px; padding: 0 12px; border-radius: 12px; background: var(--card); }
 .search input { height: 40px; padding: 0; border: 0; background: transparent; color: inherit; font-size: 0.875rem; outline: 0; }
-.search input::placeholder { color: #c5c0f2; }
-.search:focus-within { outline: 2px solid var(--orange); }
-.sidebar .icon-button:hover { background: var(--night-hover); }
-.sidebar :focus-visible { outline-color: var(--orange); }
+.search input::placeholder { color: var(--muted); }
+.search:focus-within { outline: 2px solid var(--primary); }
+.sidebar .icon-button:hover { background: var(--strong); }
+.sidebar :focus-visible { outline-color: var(--primary); }
 .nav { flex: 1; overflow-y: auto; }
 .nav-head { display: flex; align-items: center; justify-content: space-between; min-height: 36px; padding-left: 8px; }
-.nav-head h2 { color: #c5c0f2; }
-#no-results { padding: 0 8px; font-size: 0.875rem; color: #c5c0f2; }
+.nav-head h2 { color: var(--muted); }
+#no-results { padding: 0 8px; font-size: 0.875rem; color: var(--muted); }
 ul { margin: 0; padding: 0; list-style: none; }
 .answer ul, .answer ol { margin: 1em 0; padding-left: 1.5em; }
 .answer ul { list-style: disc; }
 #project-list { margin-bottom: 16px; }
 
 .chat-row { display: flex; align-items: center; border-radius: 10px; }
-.chat-row:hover { background: var(--night-hover); }
-.chat-row.active { background: var(--card); color: var(--ink); }
+.chat-row:hover { background: var(--card); }
+.chat-row.active { background: var(--strong); color: var(--ink); }
 .sidebar .chat-row.active .icon-button:hover { background: var(--strong); }
 .chat-title {
   flex: 1;
@@ -152,10 +169,10 @@ ul { margin: 0; padding: 0; list-style: none; }
 .chat-row:hover .icon-button, .chat-row.active .icon-button, .chat-row .icon-button:focus-visible { opacity: 1; }
 @media (hover: none) { .chat-row .icon-button { opacity: 1; } }
 
-.account { border-top: 1px solid #43399a; padding-top: 8px; }
+.account { border-top: 1px solid var(--line); padding-top: 8px; }
 .account-button { display: flex; align-items: center; gap: 12px; width: 100%; padding: 8px; border: 0; border-radius: 12px; background: transparent; font-weight: 500; }
-.account-button:hover { background: var(--night-hover); }
-.avatar { display: grid; place-items: center; width: 32px; height: 32px; border-radius: 50%; background: var(--orange); color: var(--ink); font-weight: 600; }
+.account-button:hover { background: var(--card); }
+.avatar { display: grid; place-items: center; width: 32px; height: 32px; border-radius: 50%; background: var(--primary); color: var(--on-primary); font-weight: 600; }
 
 .menu {
   color: var(--body);
@@ -174,18 +191,18 @@ ul { margin: 0; padding: 0; list-style: none; }
 
 /* Attached files */
 .files { display: flex; flex-wrap: wrap; gap: 8px; }
-.files li { display: flex; align-items: center; gap: 4px; max-width: 100%; padding: 6px 12px; border: 1px solid var(--line); border-radius: 12px; background: #fff; font-size: 0.8125rem; overflow-wrap: anywhere; }
+.files li { display: flex; align-items: center; gap: 4px; max-width: 100%; padding: 6px 12px; border: 1px solid var(--line); border-radius: 12px; background: var(--field); font-size: 0.8125rem; overflow-wrap: anywhere; }
 .files li button { padding: 0 0 0 4px; border: 0; background: transparent; font-size: 1rem; }
 .files a { color: var(--ink); }
 .files img { display: block; max-width: 220px; max-height: 180px; border-radius: 8px; }
 #pending:not(:empty), #project-files:not(:empty) { margin-bottom: 8px; }
-#pending li { background: var(--surface); }
+#pending li { background: var(--card); }
 #messages .files { margin-top: 24px; padding-left: 24px; }
 #messages .files + .question { margin-top: 12px; border-top: 0; padding-top: 0; }
 #messages .files + .question::before { top: 0.4em; }
 
 /* Web search */
-#search-toggle[aria-pressed="true"] { background: var(--lavender); border-color: var(--lavender); color: var(--ink); }
+#search-toggle[aria-pressed="true"] { background: var(--strong); border-color: var(--primary); color: var(--ink); }
 .sources { display: flex; flex-wrap: wrap; gap: 8px; margin: 8px 0; padding-left: 24px; }
 .sources a { display: block; padding: 4px 12px; border-radius: 999px; background: var(--card); color: var(--ink); font-size: 0.8125rem; text-decoration: none; }
 .sources a:hover { background: var(--strong); }
@@ -232,7 +249,7 @@ ul { margin: 0; padding: 0; list-style: none; }
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
-.question::before { content: ""; position: absolute; left: 0; top: 0.4em; width: 16px; height: 12px; border-radius: 99px 0 0 99px; background: var(--orange); }
+.question::before { content: ""; position: absolute; left: 0; top: 0.4em; width: 16px; height: 12px; border-radius: 99px 0 0 99px; background: var(--accent); }
 .quoted { display: block; margin-bottom: 8px; padding: 8px 12px; border-radius: 10px; background: var(--card); color: var(--muted); font-size: 0.875rem; font-weight: 400; }
 .answer { padding-left: 24px; overflow-wrap: anywhere; }
 .answer pre { overflow-x: auto; padding: 16px; border-radius: 12px; background: var(--card); font-size: 0.875rem; }
@@ -242,17 +259,17 @@ ul { margin: 0; padding: 0; list-style: none; }
 .answer ~ .question { border-top: 1px solid var(--line); padding-top: 32px; }
 .answer ~ .question::before { top: calc(32px + 0.4em); }
 
-.composer { padding: 8px 10px 10px; border: 2px solid var(--indigo); border-radius: 18px; background: #fff; }
+.composer { padding: 8px 10px 10px; border: 1px solid var(--line); border-radius: 18px; background: var(--field); }
 .composer textarea { display: block; width: 100%; max-height: 160px; padding: 8px 6px; border: 0; border-radius: 0; outline: 0; background: transparent; resize: none; }
-.composer:focus-within { box-shadow: 4px 4px 0 var(--orange); }
+.composer:focus-within { border-color: var(--primary); }
 .toolbar { display: flex; align-items: center; gap: 8px; }
 .chip-button { display: inline-flex; align-items: center; gap: 6px; height: 34px; padding: 0 12px; border: 1px solid var(--line); border-radius: 10px; background: transparent; font-size: 0.8125rem; font-weight: 600; }
-.send { display: grid; place-items: center; width: 44px; height: 36px; margin-left: auto; border: 0; border-radius: 10px; background: var(--indigo); color: #fff; }
+.send { display: grid; place-items: center; width: 44px; height: 36px; margin-left: auto; border: 0; border-radius: 10px; background: var(--primary); color: var(--on-primary); }
 .hint { margin: 10px 0 12px; color: var(--muted); font-size: 0.8125rem; text-align: center; }
 .quote-chip { display: flex; align-items: flex-start; gap: 8px; margin-bottom: 6px; padding: 8px 12px; border-radius: 10px; background: var(--card); font-size: 0.8125rem; }
 .quote-chip span { flex: 1; display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow-wrap: anywhere; }
 .quote-chip button { padding: 0; border: 0; background: transparent; font-size: 1.1rem; line-height: 1; }
-.quote-button { position: fixed; z-index: 25; height: 36px; padding: 0 14px; background: var(--ink); border-color: var(--ink); color: #fff; }
+.quote-button { position: fixed; z-index: 25; height: 36px; padding: 0 14px; background: var(--primary); border-color: var(--primary); color: var(--on-primary); }
 
 dialog { width: min(92vw, 380px); padding: 24px; border: 1px solid var(--line); border-radius: 16px; background: var(--canvas); color: var(--body); }
 #project-dialog { width: min(92vw, 480px); }
@@ -267,19 +284,25 @@ dialog textarea { width: 100%; padding: 12px 16px; resize: vertical; font-weight
 }
 
 /* Stod identity */
-.brand .logo { width: 34px; height: 34px; padding: 3px; border-radius: 9px; background: #fff4e0; }
-.logo.large { width: 72px; height: 72px; }
-.auth h1 { font-weight: 600; }
-.tagline { margin: 8px 0 0; font-size: 1.25rem; }
+.brand .logo { width: 28px; height: 28px; }
+.logo.large { width: 64px; height: 64px; }
+h1 { font-family: "Plain Black", Inter, system-ui, sans-serif; }
+.tagline { margin: 8px 0 0; font-size: 1.125rem; color: var(--muted); }
+.auth .card { border: 1px solid var(--line); background: var(--field); }
+.card input { background: var(--canvas); }
+/* Google's guidelines: the colored G logo sits on a white button. */
+.google { gap: 10px; background: #fff; border-color: #747775; color: #1f1f1f; text-decoration: none; }
 
 /* All chats overlay */
-.manage-chats { position: absolute; top: 12px; right: 20px; z-index: 5; background: var(--canvas); }
 #manage-dialog { width: min(94vw, 560px); max-height: 80dvh; }
 .manage-head, .manage-tools { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .manage-head h2 { margin: 0; }
 .manage-tools { margin: 16px 0 8px; font-size: 0.875rem; }
-#manage-dialog input[type="checkbox"] { width: 18px; height: 18px; margin: 0 8px 0 0; accent-color: var(--indigo); vertical-align: middle; }
+#manage-dialog input[type="checkbox"] { width: 18px; height: 18px; margin: 0 8px 0 0; accent-color: var(--primary); vertical-align: middle; }
 #manage-list li { display: flex; align-items: center; gap: 4px; padding: 4px 8px; border-top: 1px solid var(--line); }
 #manage-list button { flex: 1; min-width: 0; padding: 8px 0; border: 0; background: transparent; text-align: left; overflow-wrap: anywhere; }
-.danger-button { background: var(--error); border-color: var(--error); color: #fff; height: 36px; }
+.danger-button { background: var(--error); border-color: var(--error); color: var(--canvas); height: 36px; }
 .manage-tools label { display: flex; align-items: center; margin: 0; }
+/* The file is a 40px button with a 20px G in the middle; show the middle. */
+.google-logo { width: 20px; height: 20px; overflow: hidden; }
+.google-logo img { display: block; margin: -10px; }

@@ -2,7 +2,9 @@
 
 import json
 import logging
+import secrets
 import sqlite3
+import time
 from collections.abc import Iterator
 from dataclasses import replace
 from typing import Literal
@@ -10,13 +12,13 @@ from urllib.parse import quote, urlsplit
 
 from fastapi import Depends, FastAPI, HTTPException, Query, Request, Response
 from fastapi.exceptions import RequestValidationError
-from fastapi.responses import JSONResponse, StreamingResponse
+from fastapi.responses import JSONResponse, RedirectResponse, StreamingResponse
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
-from backend import auth
-from backend.config import ROOT_DIR, Config, ConfigError, load_config
+from backend import auth, google_auth
+from backend.config import ROOT_DIR, Config, ConfigError, load_config, load_google_keys
 from backend.database import Database
 from backend.files import (
     MAX_PROJECT_BYTES,
@@ -30,6 +32,8 @@ from backend.preferences import feedback_guidance
 logger = logging.getLogger(__name__)
 
 COOKIE_NAME = "session"
+STATE_COOKIE = "google_state"
+STATE_SECONDS = 600
 SECURITY_HEADERS = {
     "Content-Security-Policy": (
         "default-src 'self'; "
@@ -88,6 +92,7 @@ def create_app(db: Database | None = None) -> FastAPI:
     """Build the app. Tests pass their own temporary database."""
     db = db or Database(ROOT_DIR / "data" / "chatbot.db")
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+    google_logins: dict[str, dict] = {}  # Google logins in progress, by state
 
     @app.middleware("http")
     async def protect(request: Request, call_next):
@@ -150,6 +155,66 @@ def create_app(db: Database | None = None) -> FastAPI:
             raise HTTPException(400, str(error)) from error
         return sign_in(response, user)
 
+    @app.get("/api/auth/google/start")
+    def google_start(request: Request):
+        keys = load_google_keys()
+        if keys is None:
+            return RedirectResponse("/?google=unset", status_code=303)
+        now = time.time()
+        for old in [s for s, login in google_logins.items() if login["expires"] < now]:
+            google_logins.pop(old, None)
+        token = request.cookies.get(COOKIE_NAME)
+        user = auth.session_user(db, token) if token else None
+        state = secrets.token_urlsafe(32)
+        login = {
+            "nonce": secrets.token_urlsafe(32),
+            "verifier": secrets.token_urlsafe(64),
+            "link_to": user["id"] if user else None,
+            "expires": now + STATE_SECONDS,
+        }
+        google_logins[state] = login
+        redirect_uri = str(request.url_for("google_callback"))
+        url = google_auth.authorization_url(
+            keys[0], redirect_uri, state, login["nonce"], login["verifier"]
+        )
+        response = RedirectResponse(url, status_code=303)
+        # Lax, so the browser still sends it when Google redirects back here.
+        response.set_cookie(
+            STATE_COOKIE, state, max_age=STATE_SECONDS, httponly=True, samesite="lax"
+        )
+        return response
+
+    @app.get("/api/auth/google/callback")
+    def google_callback(request: Request, state: str = "", code: str = "", error: str = ""):
+        def back(problem: str = ""):
+            response = RedirectResponse(f"/?google={problem}" if problem else "/", status_code=303)
+            response.delete_cookie(STATE_COOKIE)
+            return response
+
+        keys = load_google_keys()
+        # The state must match the cookie of the browser that started the login.
+        if keys is None or not state or state != request.cookies.get(STATE_COOKIE):
+            return back("failed")
+        login = google_logins.pop(state, None)
+        if login is None or login["expires"] < time.time():
+            return back("failed")
+        if error or not code:
+            return back("cancelled")
+        try:
+            identity = google_auth.fetch_identity(
+                *keys, str(request.url_for("google_callback")),
+                code, login["verifier"], login["nonce"],
+            )
+            user = auth.google_log_in(db, identity["sub"], identity["email"], login["link_to"])
+        except google_auth.GoogleError as problem:
+            logger.warning("Google login failed: %s", problem)
+            return back("failed")
+        except auth.AuthError as problem:
+            return back(str(problem))
+        response = back()
+        sign_in(response, user)
+        return response
+
     @app.post("/api/logout")
     def log_out(request: Request, response: Response):
         token = request.cookies.get(COOKIE_NAME)
@@ -160,7 +225,7 @@ def create_app(db: Database | None = None) -> FastAPI:
 
     @app.get("/api/me")
     def me(user: dict = Depends(current_user)):
-        return user | {"email": db.get_email(user["id"])}
+        return user | {"email": db.get_email(user["id"]), "google": db.has_google(user["id"])}
 
     @app.put("/api/me/email")
     def add_email(body: Email, user: dict = Depends(current_user)):

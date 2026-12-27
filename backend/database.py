@@ -68,6 +68,9 @@ class Database:
             conn.execute("ALTER TABLE users ADD COLUMN email TEXT")
         if columns:
             conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS users_email ON users (email)")
+            if "google_sub" not in columns:
+                conn.execute("ALTER TABLE users ADD COLUMN google_sub TEXT")
+            conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS users_google ON users (google_sub)")
         columns = [row["name"] for row in conn.execute("PRAGMA table_info(conversations)")]
         if "project_id" not in columns:
             conn.execute(
@@ -116,6 +119,36 @@ class Database:
                 (username,),
             ).fetchone()
             return dict(row) if row else None
+
+    def get_user_by_google(self, sub: str) -> dict | None:
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT id, username FROM users WHERE google_sub = ?", (sub,)
+            ).fetchone()
+            return dict(row) if row else None
+
+    def link_google(self, user_id: int, sub: str, email: str) -> bool:
+        """Connect a Google account. It also fills in a missing, unused email."""
+        try:
+            with self._connect() as conn:
+                cursor = conn.execute(
+                    "UPDATE users SET google_sub = ? WHERE id = ? AND google_sub IS NULL",
+                    (sub, user_id),
+                )
+                conn.execute(
+                    "UPDATE OR IGNORE users SET email = ? WHERE id = ? AND email IS NULL",
+                    (email, user_id),
+                )
+                return cursor.rowcount == 1
+        except sqlite3.IntegrityError:
+            return False
+
+    def has_google(self, user_id: int) -> bool:
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT 1 FROM users WHERE id = ? AND google_sub IS NOT NULL", (user_id,)
+            ).fetchone()
+            return row is not None
 
     def add_session(self, token_hash: str, user_id: int, expires_at: int) -> None:
         with self._connect() as conn:
