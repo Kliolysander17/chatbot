@@ -63,6 +63,11 @@ class Database:
 
     def _upgrade(self, conn: sqlite3.Connection) -> None:
         """Add columns that databases from earlier versions do not have."""
+        columns = [row["name"] for row in conn.execute("PRAGMA table_info(users)")]
+        if columns and "email" not in columns:
+            conn.execute("ALTER TABLE users ADD COLUMN email TEXT")
+        if columns:
+            conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS users_email ON users (email)")
         columns = [row["name"] for row in conn.execute("PRAGMA table_info(conversations)")]
         if "project_id" not in columns:
             conn.execute(
@@ -90,13 +95,15 @@ class Database:
         finally:
             conn.close()
 
-    def create_user(self, username: str, password_hash: str) -> int | None:
-        """Return the new user's id, or None if the username is taken."""
+    def create_user(
+        self, username: str, password_hash: str, email: str | None = None
+    ) -> int | None:
+        """Return the new user's id, or None if the username or email is taken."""
         try:
             with self._connect() as conn:
                 cursor = conn.execute(
-                    "INSERT INTO users (username, password_hash) VALUES (?, ?)",
-                    (username, password_hash),
+                    "INSERT INTO users (username, password_hash, email) VALUES (?, ?, ?)",
+                    (username, password_hash, email),
                 )
                 return cursor.lastrowid
         except sqlite3.IntegrityError:
@@ -379,3 +386,35 @@ class Database:
                 (user_id, pattern, pattern),
             )
             return [dict(row) for row in rows]
+
+    def get_user_by_email(self, email: str) -> dict | None:
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT id, username, password_hash FROM users WHERE email = ?", (email,)
+            ).fetchone()
+            return dict(row) if row else None
+
+    def get_email(self, user_id: int) -> str | None:
+        with self._connect() as conn:
+            row = conn.execute("SELECT email FROM users WHERE id = ?", (user_id,)).fetchone()
+            return row["email"] if row else None
+
+    def add_email(self, user_id: int, email: str) -> bool:
+        """Set the email of an account that has none. False if it cannot be used."""
+        try:
+            with self._connect() as conn:
+                cursor = conn.execute(
+                    "UPDATE users SET email = ? WHERE id = ? AND email IS NULL", (email, user_id)
+                )
+                return cursor.rowcount == 1
+        except sqlite3.IntegrityError:
+            return False
+
+    def delete_conversations(self, user_id: int, conversation_ids: list[int]) -> int:
+        """Delete several chats. Chats of other users are ignored."""
+        with self._connect() as conn:
+            cursor = conn.executemany(
+                "DELETE FROM conversations WHERE id = ? AND user_id = ?",
+                [(conversation_id, user_id) for conversation_id in conversation_ids],
+            )
+            return cursor.rowcount

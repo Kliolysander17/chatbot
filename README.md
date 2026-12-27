@@ -1,8 +1,13 @@
-# Tanya: a Q&A Chatbot
+<img src="frontend/logo.svg" alt="Stod logo" width="96">
+
+# Stod
 
 A web-based question-and-answer chatbot powered by Gemini, with user accounts and saved chat history.
 
 ## Features
+- Log in with email or username
+- Manage all chats in one overlay: select and delete several at once
+- Chat titles are never duplicated
 - Sign up, log in, and log out, with passwords hashed using bcrypt
 - Each user sees only their own chats
 - Create, open, rename, and delete chats from a menu
@@ -73,6 +78,7 @@ Save images in docs/screenshots/, then move these lines outside the comment:
 ## Limitations
 - Each new chat uses one extra request to write its title
 - No password reset
+- Email addresses are not verified
 - Attached files are stored in the database and sent again with each question, which uses more quota
 - No limit on failed login attempts
 - Built for local use; a public deployment needs HTTPS and persistent storage

@@ -10,6 +10,7 @@ import bcrypt
 from backend.database import Database
 
 USERNAME_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_]{2,29}")
+EMAIL_PATTERN = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+")
 MIN_PASSWORD_LENGTH = 8
 MAX_PASSWORD_BYTES = 72  # bcrypt cannot hash anything longer
 SESSION_SECONDS = 7 * 24 * 60 * 60
@@ -22,7 +23,15 @@ class AuthError(Exception):
     """Error whose message is safe to show to users."""
 
 
-def register(db: Database, username: str, password: str) -> dict:
+def clean_email(email: str) -> str:
+    """Return the email in lower case, or raise if it does not look like one."""
+    email = email.strip().lower()
+    if len(email) > 254 or not EMAIL_PATTERN.fullmatch(email):
+        raise AuthError("Enter a valid email address.")
+    return email
+
+
+def register(db: Database, username: str, password: str, email: str = "") -> dict:
     """Create an account and return {"id", "username"}."""
     username = username.strip()
     if not username or not password:
@@ -37,10 +46,11 @@ def register(db: Database, username: str, password: str) -> dict:
     if len(password.encode()) > MAX_PASSWORD_BYTES:
         raise AuthError("Password is too long. Use a shorter one.")
 
+    email = clean_email(email) if email.strip() else None
     password_hash = bcrypt.hashpw(password.encode(), bcrypt.gensalt()).decode()
-    user_id = db.create_user(username, password_hash)
+    user_id = db.create_user(username, password_hash, email)
     if user_id is None:
-        raise AuthError("That username is taken. Choose another one.")
+        raise AuthError("That username or email is taken.")
     return {"id": user_id, "username": username}
 
 
@@ -50,7 +60,11 @@ def log_in(db: Database, username: str, password: str) -> dict:
     if not username or not password:
         raise AuthError("Enter a username and a password.")
 
-    user = db.get_user(username)
+    # Usernames cannot contain "@", so that means an email was typed.
+    if "@" in username:
+        user = db.get_user_by_email(username.lower())
+    else:
+        user = db.get_user(username)
     stored = user["password_hash"].encode() if user else _DUMMY_HASH
     encoded = password.encode()
     valid = len(encoded) <= MAX_PASSWORD_BYTES and bcrypt.checkpw(encoded, stored)

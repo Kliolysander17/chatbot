@@ -3,7 +3,8 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>Tanya</title>
+  <title>Stod</title>
+  <link rel="icon" href="logo.svg" type="image/svg+xml">
   <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&display=swap">
   <link rel="stylesheet" href="style.css">
   <script src="vendor/marked.js" defer></script>
@@ -12,7 +13,12 @@
 </head>
 <body>
   <svg hidden>
-    <symbol id="i-logo" viewBox="0 0 32 32"><path d="M4 8a5 5 0 0 1 5-5h14a5 5 0 0 1 5 5v11a5 5 0 0 1-5 5h-8l-8 6v-6.6A5 5 0 0 1 4 19z" fill="#e8b94a"/><circle cx="12" cy="13.5" r="2.4" fill="#0a0a0a"/><rect x="17" y="11" width="6" height="5" rx="1.2" fill="#0a0a0a"/></symbol>
+    <symbol id="i-logo" viewBox="0 0 512 512">
+  <path fill="#FF6A3D" d="M432 40V256H188A108 108 0 0 1 188 40Z"/>
+  <path fill="#4B3FD6" d="M80 472V256H324A108 108 0 0 1 324 472Z"/>
+  <circle cx="188" cy="148" r="34" fill="#FFF4E0"/>
+  <circle cx="324" cy="364" r="34" fill="#FFF4E0"/>
+    </symbol>
     <symbol id="i-panel" viewBox="0 0 24 24"><path d="M4 8h16M4 16h10"/></symbol>
     <symbol id="i-pencil" viewBox="0 0 24 24"><path d="M4 20l1-4L16 5l3 3L8 19z" fill="currentColor" fill-opacity=".18"/><path d="M13 20h7"/></symbol>
     <symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 6v12M6 12h12"/></symbol>
@@ -33,14 +39,16 @@
   <main id="auth" class="auth" hidden>
     <div>
       <svg class="logo large"><use href="#i-logo"/></svg>
-      <h1>Ask anything.<br>Keep every answer.</h1>
+      <h1>Stod</h1>
+      <p class="tagline">Ask anything. Keep every answer.</p>
     </div>
     <form id="auth-form" class="card">
       <div class="tabs">
         <button type="button" id="tab-login" class="tab">Log in</button>
         <button type="button" id="tab-signup" class="tab">Sign up</button>
       </div>
-      <label>Username <input id="username" autocomplete="username" maxlength="30"></label>
+      <label><span id="username-label">Email or username</span> <input id="username" autocomplete="username" maxlength="254"></label>
+      <label id="email-field">Email <input id="email" type="text" inputmode="email" autocomplete="email" maxlength="254"></label>
       <label>Password <input id="password" type="password" autocomplete="current-password" maxlength="100"></label>
       <p id="auth-error" class="error" role="alert" hidden></p>
       <button id="auth-submit" class="button primary">Log in</button>
@@ -50,7 +58,7 @@
   <div id="app" class="app" hidden>
     <aside class="sidebar">
       <div class="sidebar-top">
-        <span class="brand"><svg class="logo"><use href="#i-logo"/></svg>Tanya</span>
+        <span class="brand"><svg class="logo"><use href="#i-logo"/></svg>Stod</span>
         <button id="close-sidebar" class="icon-button" aria-label="Hide sidebar"><svg class="icon"><use href="#i-panel"/></svg></button>
       </div>
       <button id="new-chat" class="button new-chat"><svg class="icon"><use href="#i-pencil"/></svg>New chat</button>
@@ -74,6 +82,7 @@
 
     <section class="chat">
       <button id="open-sidebar" class="icon-button open-sidebar" aria-label="Show sidebar"><svg class="icon"><use href="#i-panel"/></svg></button>
+      <button id="manage-chats" class="chip-button manage-chats">All chats</button>
       <div id="scroller" class="scroller">
         <div class="column">
           <div id="welcome">
@@ -132,6 +141,19 @@
         <button value="ok" class="button primary">Save project</button>
       </div>
     </form>
+  </dialog>
+
+  <dialog id="manage-dialog" aria-labelledby="manage-title">
+    <div class="manage-head">
+      <h2 id="manage-title">All chats</h2>
+      <button type="button" id="manage-close" class="chip-button">Close</button>
+    </div>
+    <div class="manage-tools">
+      <label><input type="checkbox" id="select-all"> Select all</label>
+      <button type="button" id="delete-selected" class="button danger-button" disabled>Delete</button>
+    </div>
+    <ul id="manage-list"></ul>
+    <p id="manage-empty">No chats yet.</p>
   </dialog>
 
   <dialog id="dialog">

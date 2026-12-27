@@ -22,7 +22,8 @@ def server(tmp_path, monkeypatch):
 
 def sign_up(server, username):
     client = TestClient(server)
-    response = client.post("/api/register", json={"username": username, "password": "password123"})
+    account = {"username": username, "password": "password123", "email": f"{username}@example.com"}
+    response = client.post("/api/register", json=account)
     assert response.status_code == 200
     return client
 

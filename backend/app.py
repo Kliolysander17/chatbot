@@ -43,8 +43,17 @@ SECURITY_HEADERS = {
 
 
 class Credentials(BaseModel):
-    username: str = Field(max_length=100)
+    username: str = Field(max_length=254)  # an email is also accepted when logging in
     password: str = Field(max_length=200)
+    email: str = Field(default="", max_length=254)
+
+
+class Email(BaseModel):
+    email: str = Field(max_length=254)
+
+
+class ChatIds(BaseModel):
+    ids: list[int] = Field(max_length=1000)
 
 
 class ConversationChange(BaseModel):
@@ -125,8 +134,10 @@ def create_app(db: Database | None = None) -> FastAPI:
 
     @app.post("/api/register")
     def register(body: Credentials, response: Response):
+        if not body.email.strip():
+            raise HTTPException(400, "Enter your email address.")
         try:
-            user = auth.register(db, body.username, body.password)
+            user = auth.register(db, body.username, body.password, body.email)
         except auth.AuthError as error:
             raise HTTPException(400, str(error)) from error
         return sign_in(response, user)
@@ -149,7 +160,21 @@ def create_app(db: Database | None = None) -> FastAPI:
 
     @app.get("/api/me")
     def me(user: dict = Depends(current_user)):
-        return user
+        return user | {"email": db.get_email(user["id"])}
+
+    @app.put("/api/me/email")
+    def add_email(body: Email, user: dict = Depends(current_user)):
+        try:
+            email = auth.clean_email(body.email)
+        except auth.AuthError as error:
+            raise HTTPException(400, str(error)) from error
+        if not db.add_email(user["id"], email):
+            raise HTTPException(400, "That email cannot be used.")
+        return {"ok": True}
+
+    @app.post("/api/conversations/delete")
+    def delete_many(body: ChatIds, user: dict = Depends(current_user)):
+        return {"deleted": db.delete_conversations(user["id"], body.ids)}
 
     @app.get("/api/conversations")
     def conversations(user: dict = Depends(current_user)):
@@ -320,6 +345,17 @@ def create_app(db: Database | None = None) -> FastAPI:
     return app
 
 
+def _unique_title(title: str, existing: list[str]) -> str:
+    """Add a number when the user already has a chat with this title."""
+    used = {item.casefold() for item in existing}
+    candidate, number = title, 1
+    while candidate.casefold() in used:
+        number += 1
+        suffix = f" ({number})"
+        candidate = title[: MAX_TITLE_LENGTH - len(suffix)] + suffix
+    return candidate
+
+
 def _reply_events(
     db: Database,
     config: Config,
@@ -352,7 +388,8 @@ def _reply_events(
     message_id = None
     try:
         if conversation_id is None:
-            title = make_title(config, question, answer)
+            existing = [chat["title"] for chat in db.list_conversations(user_id)]
+            title = _unique_title(make_title(config, question, answer), existing)
             conversation_id = db.create_conversation(user_id, title, project_id)
         message_id = db.add_exchange(user_id, conversation_id, question, answer, files, web)
     except sqlite3.Error:

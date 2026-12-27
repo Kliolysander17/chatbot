@@ -13,6 +13,7 @@ let quote = ""; // selected answer text the next question is about
 let pending = []; // files chosen but not sent yet: {name, size, data}
 let busy = false;
 let username = "";
+let hasEmail = false;
 
 // ---------- Address bar: reloading stays on the same page ----------
 
@@ -75,6 +76,8 @@ function setMode(next) {
   mode = next;
   const label = mode === "login" ? "Log in" : "Create account";
   $("auth-submit").textContent = label;
+  $("username-label").textContent = mode === "login" ? "Email or username" : "Username";
+  $("email-field").hidden = mode === "login";
   $("password").autocomplete = mode === "login" ? "current-password" : "new-password";
   $("tab-login").classList.toggle("active", mode === "login");
   $("tab-signup").classList.toggle("active", mode === "signup");
@@ -82,6 +85,8 @@ function setMode(next) {
 }
 
 function showAuth() {
+  $("manage-dialog").close();
+  if (!$("app").hidden) setMode("login"); // after logging out
   $("search").value = "";
   $("chats-heading").textContent = "Chats";
   $("no-results").hidden = true;
@@ -110,6 +115,8 @@ async function showApp(user) {
   $("account-name").textContent = user.username;
   $("avatar").textContent = user.username[0].toUpperCase();
   username = user.username;
+  // Accounts made before email login can add one from the account menu.
+  hasEmail = Boolean(user.email);
   const route = location.hash; // read it before newChat() clears it
   newChat();
   await loadSidebar();
@@ -127,8 +134,10 @@ $("auth-form").onsubmit = async (event) => {
     const response = await api(mode === "login" ? "/api/login" : "/api/register", "POST", {
       username: $("username").value,
       password: $("password").value,
+      email: mode === "signup" ? $("email").value : "",
     });
-    const user = await response.json();
+    await response.json();
+    const user = await (await api("/api/me")).json();
     $("auth-form").reset();
     await showApp(user);
   } catch (error) {
@@ -249,7 +258,7 @@ function ask({ title, text = "", value, ok }) {
   $("dialog-ok").textContent = ok;
   input.hidden = value === undefined;
   input.value = value ?? "";
-  input.maxLength = title === "What was wrong?" ? 300 : 60;
+  input.maxLength = { "What was wrong?": 300, "Add email": 254 }[title] ?? 60;
   dialog.returnValue = "";
   dialog.showModal();
   if (value !== undefined) input.select();
@@ -642,7 +651,7 @@ function addActions(answer, message) {
         if (next === -1) {
           const note = await ask({
             title: "What was wrong?",
-            text: "Optional. Tanya uses this to adjust its next answers for you.",
+            text: "Optional. Stod uses this to adjust its next answers for you.",
             value: "",
             ok: "Send",
           });
@@ -999,7 +1008,10 @@ $("open-sidebar").onclick = (event) => {
 
 $("account-button").onclick = (event) => {
   event.stopPropagation();
+  const items = [];
+  if (!hasEmail) items.push({ label: "Add email", run: addEmail });
   showMenu($("account-button"), [
+    ...items,
     {
       label: "Log out",
       run: async () => {
@@ -1013,6 +1025,86 @@ $("account-button").onclick = (event) => {
       },
     },
   ]);
+};
+
+async function addEmail() {
+  const email = await ask({
+    title: "Add email",
+    text: "You can then log in with this email.",
+    value: "",
+    ok: "Save",
+  });
+  if (email === null) return;
+  try {
+    await api("/api/me/email", "PUT", { email });
+    hasEmail = true;
+  } catch (error) {
+    showError("chat-error", error.message);
+  }
+}
+
+// ---------- All chats overlay ----------
+
+const checkedIds = () =>
+  [...$("manage-list").querySelectorAll("input:checked")].map((box) => Number(box.value));
+
+function updateSelection() {
+  const count = checkedIds().length;
+  $("delete-selected").disabled = count === 0;
+  $("delete-selected").textContent = count ? `Delete ${count}` : "Delete";
+  $("select-all").checked = count > 0 && count === chats.length;
+}
+
+function fillManageList() {
+  $("manage-empty").hidden = chats.length > 0;
+  $("manage-list").replaceChildren(
+    ...chats.map((chat) => {
+      const item = document.createElement("li");
+      const box = document.createElement("input");
+      box.type = "checkbox";
+      box.value = chat.id;
+      box.setAttribute("aria-label", `Select ${chat.title}`);
+      box.onchange = updateSelection;
+      const title = document.createElement("button");
+      title.type = "button";
+      title.textContent = chat.title;
+      title.onclick = () => {
+        $("manage-dialog").close();
+        openChat(chat.id);
+      };
+      item.append(box, title);
+      return item;
+    }),
+  );
+  updateSelection();
+}
+
+$("manage-chats").onclick = () => {
+  fillManageList();
+  $("manage-dialog").showModal();
+};
+$("manage-close").onclick = () => $("manage-dialog").close();
+$("select-all").onchange = () => {
+  for (const box of $("manage-list").querySelectorAll("input")) box.checked = $("select-all").checked;
+  updateSelection();
+};
+$("delete-selected").onclick = async () => {
+  const ids = checkedIds();
+  const confirmed = await ask({
+    title: ids.length === 1 ? "Delete 1 chat?" : `Delete ${ids.length} chats?`,
+    text: "This cannot be undone.",
+    ok: "Delete",
+  });
+  if (!confirmed) return;
+  try {
+    await api("/api/conversations/delete", "POST", { ids });
+    if (ids.includes(currentId)) newChat(projectId);
+    await loadSidebar();
+    fillManageList();
+  } catch (error) {
+    $("manage-dialog").close();
+    showError("chat-error", error.message);
+  }
 };
 
 // ---------- Start ----------
