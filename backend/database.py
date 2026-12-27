@@ -150,6 +150,26 @@ class Database:
             ).fetchone()
             return row is not None
 
+    def get_password_hash(self, user_id: int) -> str | None:
+        with self._connect() as conn:
+            row = conn.execute(
+                "SELECT password_hash FROM users WHERE id = ?", (user_id,)
+            ).fetchone()
+            return row["password_hash"] if row else None
+
+    def set_password_hash(self, user_id: int, password_hash: str) -> None:
+        """Save a new password and log out every session of this user."""
+        with self._connect() as conn:
+            conn.execute(
+                "UPDATE users SET password_hash = ? WHERE id = ?", (password_hash, user_id)
+            )
+            conn.execute("DELETE FROM sessions WHERE user_id = ?", (user_id,))
+
+    def delete_user(self, user_id: int) -> None:
+        """Delete the account. Foreign keys remove its chats, projects, and sessions."""
+        with self._connect() as conn:
+            conn.execute("DELETE FROM users WHERE id = ?", (user_id,))
+
     def add_session(self, token_hash: str, user_id: int, expires_at: int) -> None:
         with self._connect() as conn:
             conn.execute(
@@ -281,6 +301,7 @@ class Database:
         answer: str,
         files: list[dict] | None = None,
         web: dict | None = None,
+        replace_from: int | None = None,
     ) -> int | None:
         """Save a question and answer together. Return the answer's id, or None if not allowed."""
         with self._connect() as conn:
@@ -290,6 +311,11 @@ class Database:
             ).fetchone()
             if owned is None:
                 return None
+            if replace_from is not None:  # an edited or regenerated question
+                conn.execute(
+                    "DELETE FROM messages WHERE conversation_id = ? AND id >= ?",
+                    (conversation_id, replace_from),
+                )
             insert = "INSERT INTO messages (conversation_id, role, content) VALUES (?, ?, ?)"
             question_id = conn.execute(insert, (conversation_id, "user", question)).lastrowid
             conn.executemany(

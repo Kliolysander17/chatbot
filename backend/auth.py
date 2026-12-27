@@ -17,6 +17,7 @@ SESSION_SECONDS = 7 * 24 * 60 * 60
 
 # Checked when the username does not exist, so both failures take similar time.
 _DUMMY_HASH = bcrypt.hashpw(b"dummy-password", bcrypt.gensalt())
+NO_PASSWORD = "!"  # stored for accounts that only use Google
 
 
 class AuthError(Exception):
@@ -31,6 +32,27 @@ def clean_email(email: str) -> str:
     return email
 
 
+def hash_password(password: str) -> str:
+    """Check the password rules, then return its bcrypt hash."""
+    if len(password) < MIN_PASSWORD_LENGTH:
+        raise AuthError(f"Password must be at least {MIN_PASSWORD_LENGTH} characters.")
+    if len(password.encode()) > MAX_PASSWORD_BYTES:
+        raise AuthError("Password is too long. Use a shorter one.")
+    return bcrypt.hashpw(password.encode(), bcrypt.gensalt()).decode()
+
+
+def has_password(db: Database, user_id: int) -> bool:
+    return db.get_password_hash(user_id) != NO_PASSWORD
+
+
+def password_matches(db: Database, user_id: int, password: str) -> bool:
+    stored = db.get_password_hash(user_id)
+    encoded = password.encode()
+    if stored in (None, NO_PASSWORD) or len(encoded) > MAX_PASSWORD_BYTES:
+        return False
+    return bcrypt.checkpw(encoded, stored.encode())
+
+
 def register(db: Database, username: str, password: str, email: str = "") -> dict:
     """Create an account and return {"id", "username"}."""
     username = username.strip()
@@ -41,13 +63,8 @@ def register(db: Database, username: str, password: str, email: str = "") -> dic
             "Username must be 3-30 letters, numbers, or underscores, "
             "and start with a letter or number."
         )
-    if len(password) < MIN_PASSWORD_LENGTH:
-        raise AuthError(f"Password must be at least {MIN_PASSWORD_LENGTH} characters.")
-    if len(password.encode()) > MAX_PASSWORD_BYTES:
-        raise AuthError("Password is too long. Use a shorter one.")
-
+    password_hash = hash_password(password)
     email = clean_email(email) if email.strip() else None
-    password_hash = bcrypt.hashpw(password.encode(), bcrypt.gensalt()).decode()
     user_id = db.create_user(username, password_hash, email)
     if user_id is None:
         raise AuthError("That username or email is taken.")
@@ -65,10 +82,11 @@ def log_in(db: Database, username: str, password: str) -> dict:
         user = db.get_user_by_email(username.lower())
     else:
         user = db.get_user(username)
-    stored = user["password_hash"].encode() if user else _DUMMY_HASH
+    usable = user is not None and user["password_hash"] != NO_PASSWORD
+    stored = user["password_hash"].encode() if usable else _DUMMY_HASH
     encoded = password.encode()
     valid = len(encoded) <= MAX_PASSWORD_BYTES and bcrypt.checkpw(encoded, stored)
-    if not user or not valid:
+    if not usable or not valid:
         raise AuthError("Wrong username or password.")
     return {"id": user["id"], "username": user["username"]}
 
@@ -95,13 +113,11 @@ def google_log_in(db: Database, sub: str, email: str, link_to: int | None = None
     base = re.sub(r"[^A-Za-z0-9_]", "", email.split("@")[0]).lstrip("_")[:24]
     if len(base) < 3:
         base = "user"
-    # The account has a random password that nobody knows.
-    password_hash = bcrypt.hashpw(secrets.token_urlsafe(32).encode(), bcrypt.gensalt()).decode()
     username, number = base, 1
     while db.get_user(username):
         number += 1
         username = f"{base}{number}"
-    user_id = db.create_user(username, password_hash, email)
+    user_id = db.create_user(username, NO_PASSWORD, email)
     if user_id is None or not db.link_google(user_id, sub, email):
         raise AuthError("failed")
     return {"id": user_id, "username": username}

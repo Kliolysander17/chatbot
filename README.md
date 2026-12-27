@@ -20,9 +20,12 @@ Save images in docs/screenshots/, then move these lines outside the comment:
 **Accounts**
 - Log in with email, username, or Google
 - Passwords are hashed with bcrypt, and each user sees only their own data
+- Change your password or delete your account
+- Logins pause for 15 minutes after repeated wrong passwords
 
 **Chats**
-- Replies appear as they are written
+- Replies appear as they are written, and can be stopped
+- Edit a question or regenerate the last answer
 - Short, unique titles written by Gemini
 - Rename, delete, search, or select several chats at once
 - Projects with their own instructions and shared files
@@ -32,6 +35,7 @@ Save images in docs/screenshots/, then move these lines outside the comment:
 - Optional Google Search with sources (depends on your Gemini tier)
 - Select part of an answer and ask about it
 - Copy, rate, read aloud, and share
+- Copy button on code blocks
 - Ratings adjust later answers for that user (the model itself is not trained)
 
 **Interface**
@@ -100,7 +104,7 @@ tests/       automated tests
 
 ## Limitations
 
-- Built for local use. A public deployment needs HTTPS, persistent storage, and login rate limits.
+- Built for local use. A public deployment needs HTTPS (with secure cookies) and persistent storage. The login limit is kept in memory and assumes no proxy in front.
 - No password reset, and email addresses are not verified.
 - Long chats and attached files are sent again with each question, which uses more quota.
 - Each new chat uses one extra request to write its title.

@@ -9,7 +9,8 @@
   --strong: #e7e3d8;
   --ink: #191a19;
   --body: #3b3d3b;
-  --muted: #6b6e6a;
+  --muted: #5f625e;
+  --field-line: #848781;
   --line: #e5e2d9;
   --accent: #8b78c9; /* a quieter version of the logo's lavender */
   --error: #b42318;
@@ -26,7 +27,8 @@
   --strong: #2d3130;
   --ink: #f1efe9;
   --body: #d0cec7;
-  --muted: #999d98;
+  --muted: #a3a7a2;
+  --field-line: #6e7471;
   --line: #2f3332;
   --accent: #b8a4ed;
   --error: #ff8a80;
@@ -286,7 +288,6 @@ dialog textarea { width: 100%; padding: 12px 16px; resize: vertical; font-weight
 /* Stod identity */
 .brand .logo { width: 28px; height: 28px; }
 .logo.large { width: 64px; height: 64px; }
-h1 { font-family: "Plain Black", Inter, system-ui, sans-serif; }
 .tagline { margin: 8px 0 0; font-size: 1.125rem; color: var(--muted); }
 .auth .card { border: 1px solid var(--line); background: var(--field); }
 .card input { background: var(--canvas); }
@@ -306,3 +307,81 @@ h1 { font-family: "Plain Black", Inter, system-ui, sans-serif; }
 /* The file is a 40px button with a 20px G in the middle; show the middle. */
 .google-logo { width: 20px; height: 20px; overflow: hidden; }
 .google-logo img { display: block; margin: -10px; }
+
+/* Inputs need a visible edge (at least 3:1 against the background). */
+input, textarea, .composer, .search { border: 1px solid var(--field-line); }
+.search input { border: 0; }
+.composer textarea { border: 0; }
+.composer:focus-within { border-color: var(--primary); }
+
+/* Sign-up form */
+.auth { position: relative; }
+.corner { position: absolute; top: 12px; right: 12px; }
+.field { display: grid; gap: 4px; }
+.card .field label { display: block; }
+small { color: var(--muted); font-size: 0.8125rem; font-weight: 400; }
+.password-box { position: relative; display: block; }
+.password-box input { padding-right: 68px; }
+.reveal { position: absolute; top: 0; right: 4px; bottom: 0; padding: 0 10px; border: 0; background: transparent; color: var(--muted); font-size: 0.8125rem; font-weight: 600; }
+
+/* Top bar */
+.topbar { display: flex; align-items: center; gap: 4px; min-height: 56px; padding: 6px 12px; }
+.topbar h2 { flex: 1; min-width: 0; overflow: hidden; padding-left: 8px; font-size: 0.9375rem; text-overflow: ellipsis; white-space: nowrap; }
+.topbar .open-sidebar { position: static; }
+.app:not(.collapsed) .open-sidebar { display: none; }
+.top-new-chat { display: none; }
+.scroller .column { padding-top: 16px; }
+.backdrop { display: none; }
+
+/* Welcome */
+.examples { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 24px; }
+.examples button { min-height: 40px; padding: 8px 14px; border: 1px solid var(--line); border-radius: 999px; background: transparent; font-size: 0.875rem; }
+.examples button:hover { background: var(--card); }
+
+/* Messages */
+.code { position: relative; }
+.code pre { padding-right: 56px; }
+.code .icon-button { position: absolute; top: 8px; right: 8px; color: var(--muted); }
+#messages > .actions:not(:last-child) .regenerate { display: none; }
+.edit-question { margin-left: 4px; color: var(--muted); vertical-align: middle; opacity: 0; }
+.question:hover .edit-question, .edit-question:focus-visible { opacity: 1; }
+@media (hover: none) { .edit-question { opacity: 1; } }
+#messages.busy .edit-question, #messages.busy .regenerate { visibility: hidden; }
+.question textarea { display: block; width: 100%; padding: 10px 12px; font-size: 1rem; font-weight: 400; resize: vertical; }
+.edit-bar { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; margin-top: 8px; }
+.edit-bar small { margin-right: auto; }
+
+/* All chats overlay */
+#manage-dialog { width: min(94vw, 680px); height: min(80dvh, 640px); padding: 24px; }
+#manage-dialog[open] { display: flex; flex-direction: column; gap: 12px; }
+.manage-head h2 { flex: 1; font-size: 1.5rem; }
+.manage-tools { justify-content: flex-start; margin: 0; min-height: 44px; }
+.manage-tools #manage-count { margin-right: auto; color: var(--muted); }
+#manage-dialog:not(.selecting) .selecting-only { display: none; }
+#manage-list { flex: 1; overflow-y: auto; }
+#manage-list li { gap: 8px; padding: 0 8px; }
+#manage-list li:hover { background: var(--card); }
+#manage-list button { padding: 14px 0; }
+
+/* Account settings */
+#account-dialog { width: min(92vw, 420px); }
+.stack { display: grid; gap: 8px; margin-top: 16px; padding-bottom: 16px; border-bottom: 1px solid var(--line); }
+.stack label { margin-top: 0; }
+
+@media (max-width: 760px) {
+  .top-new-chat { display: inline-grid; }
+  .app:not(.collapsed) .backdrop { display: block; position: fixed; z-index: 15; inset: 0; background: rgb(0 0 0 / 0.45); }
+}
+
+/* Fingers need bigger targets. */
+@media (pointer: coarse), (max-width: 760px) {
+  .icon-button, .actions .icon-button, .chat-row .icon-button, .send { width: 44px; height: 44px; }
+  .button, .chip-button, .tab, .menu button, .chat-title, .crumb, .examples button, .reveal { min-height: 44px; }
+  .files li button, .quote-chip button { min-width: 44px; min-height: 44px; }
+  .sources a { padding-block: 12px; }
+  #manage-dialog input[type="checkbox"] { width: 24px; height: 24px; }
+}
+
+/* Headings inside answers stay close to the text size. */
+.answer :is(h1, h2, h3) { font-family: inherit; font-size: 1.125rem; font-weight: 600; line-height: 1.4; letter-spacing: 0; margin: 1.25em 0 0.5em; }
+.answer h1 { font-size: 1.375rem; }

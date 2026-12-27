@@ -12,6 +12,8 @@ let projects = [];
 let quote = ""; // selected answer text the next question is about
 let pending = []; // files chosen but not sent yet: {name, size, data}
 let busy = false;
+let current = null; // the reply being written: {id, controller, started}
+let hasPassword = true;
 let username = "";
 let hasEmail = false;
 let hasGoogle = false;
@@ -50,16 +52,18 @@ function greet() {
 
 // ---------- Server requests ----------
 
-async function api(path, method = "GET", body) {
+async function api(path, method = "GET", body, signal) {
   const response = await fetch(path, {
     method,
     headers: body ? { "Content-Type": "application/json" } : {},
     body: body ? JSON.stringify(body) : undefined,
-  }).catch(() => {
+    signal,
+  }).catch((error) => {
+    if (error.name === "AbortError") throw error;
     throw new Error("Cannot reach the server. Is it still running?");
   });
   if (!response.ok) {
-    if (response.status === 401) showAuth();
+    if (response.status === 401 && path !== "/api/login") showAuth();
     const data = await response.json().catch(() => ({}));
     throw new Error(data.detail || "Something went wrong. Try again.");
   }
@@ -78,6 +82,8 @@ function setMode(next) {
   const label = mode === "login" ? "Log in" : "Create account";
   $("auth-submit").textContent = label;
   $("username-label").textContent = mode === "login" ? "Email or username" : "Username";
+  $("username-hint").hidden = mode === "login";
+  $("password-hint").hidden = mode === "login";
   $("email-field").hidden = mode === "login";
   $("password").autocomplete = mode === "login" ? "current-password" : "new-password";
   $("tab-login").classList.toggle("active", mode === "login");
@@ -87,6 +93,7 @@ function setMode(next) {
 
 function showAuth() {
   $("manage-dialog").close();
+  $("account-dialog").close();
   if (!$("app").hidden) setMode("login"); // after logging out
   $("search").value = "";
   $("chats-heading").textContent = "Chats";
@@ -119,6 +126,7 @@ async function showApp(user) {
   // Accounts made before email login can add one from the account menu.
   hasEmail = Boolean(user.email);
   hasGoogle = Boolean(user.google);
+  hasPassword = user.has_password !== false;
   const route = location.hash; // read it before newChat() clears it
   newChat();
   await loadSidebar();
@@ -309,6 +317,8 @@ function refreshPage() {
   $("welcome").hidden = !empty || Boolean(project);
   $("project-page").hidden = !empty || !project;
   $("crumb").hidden = empty || !project;
+  const chat = chats.find((item) => item.id === currentId);
+  $("top-title").textContent = chat?.title ?? project?.name ?? "";
   if (!project) return;
 
   $("crumb").textContent = project.name;
@@ -468,6 +478,13 @@ function renderAnswer(element, markdown) {
   for (const link of element.querySelectorAll("a")) {
     link.target = "_blank";
     link.rel = "noopener noreferrer";
+  }
+  for (const block of element.querySelectorAll("pre")) {
+    const box = document.createElement("div");
+    box.className = "code";
+    const copy = actionButton("copy", "Copy code", (button) => copyText(block.textContent, button));
+    block.replaceWith(box);
+    box.append(block, copy);
   }
 }
 
@@ -681,6 +698,12 @@ function addActions(answer, message) {
     actionButton("speak", "Read aloud", (button) => readAloud(answer.textContent, button)),
     actionButton("share", "Share", (button) => share(button, question, message.content)),
   );
+  const redo = actionButton("redo", "Regenerate", () => {
+    const asked = questionBefore(answer);
+    if (asked?.dataset.id) send({ replaceFrom: asked, text: asked.dataset.raw });
+  });
+  redo.classList.add("regenerate");
+  row.append(redo);
   addSources(answer, message).after(row);
 }
 
@@ -750,6 +773,59 @@ function download(text) {
   URL.revokeObjectURL(link.href);
 }
 
+function questionBefore(element) {
+  while (element && !element.classList.contains("question")) element = element.previousElementSibling;
+  return element;
+}
+
+// Gives a saved question its edit button.
+function addEdit(question, id) {
+  question.dataset.id = id;
+  const edit = actionButton("pencil", "Edit question", () => editQuestion(question));
+  edit.classList.add("edit-question");
+  question.append(edit);
+}
+
+function editQuestion(question) {
+  if (busy || question.querySelector("textarea")) return;
+  const raw = question.dataset.raw;
+  const [, quoted, text] = raw.match(/^> (.*)\n\n([\s\S]*)$/) ?? [null, undefined, raw];
+  const saved = [...question.childNodes];
+  const input = document.createElement("textarea");
+  input.value = text;
+  input.rows = 3;
+  input.maxLength = 18000;
+  input.setAttribute("aria-label", "Edit your question");
+  const note = document.createElement("small");
+  note.textContent = "Messages after this one will be replaced.";
+  const cancel = document.createElement("button");
+  cancel.type = "button";
+  cancel.className = "chip-button";
+  cancel.textContent = "Cancel";
+  cancel.onclick = () => question.replaceChildren(...saved);
+  const save = document.createElement("button");
+  save.type = "button";
+  save.className = "button primary";
+  save.textContent = "Send";
+  save.onclick = () => {
+    const changed = input.value.trim();
+    if (!changed) return;
+    question.replaceChildren(...saved);
+    send({ replaceFrom: question, text: quoted ? `> ${quoted}\n\n${changed}` : changed });
+  };
+  const bar = document.createElement("span");
+  bar.className = "edit-bar";
+  bar.append(note, cancel, save);
+  question.replaceChildren(input, bar);
+  input.focus();
+}
+
+// Follow new text only when the reader is already at the bottom.
+function nearBottom() {
+  const scroller = $("scroller");
+  return scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 80;
+}
+
 function scrollToBottom() {
   $("scroller").scrollTop = $("scroller").scrollHeight;
 }
@@ -785,6 +861,7 @@ async function openChat(id) {
       if (message.files.length) $("messages").append(fileList(message.files));
       const element = addMessage(message.role, message.content);
       if (message.role === "assistant") addActions(element, message);
+      else addEdit(element, message.id);
     }
     refreshPage();
     markActive();
@@ -807,44 +884,77 @@ async function readEvents(response, onEvent) {
   }
 }
 
-async function send() {
-  const text = $("prompt").value.trim();
+function setBusy(value) {
+  busy = value;
+  $("send").classList.toggle("stop", value);
+  $("send").setAttribute("aria-label", value ? "Stop" : "Send");
+  setIcon($("send"), value ? "stop" : "send");
+  $("messages").classList.toggle("busy", value);
+}
+
+async function stopReply() {
+  if (!current) return;
+  if (!current.started) {
+    current.controller.abort(); // nothing written yet: give the question back
+    return;
+  }
+  try {
+    await api("/api/chat/stop", "POST", { request_id: current.id });
+  } catch (error) {
+    showError("chat-error", error.message);
+  }
+}
+
+// With replaceFrom, an earlier question is asked again and what followed it is replaced.
+async function send({ replaceFrom = null, text = null } = {}) {
   if (busy) return;
-  if (!text && !pending.length) {
+  const fromBox = replaceFrom === null;
+  const typed = fromBox ? $("prompt").value.trim() : text;
+  if (fromBox && !typed && !pending.length) {
     showError("chat-error", "Your question is empty. Type something first.");
     return;
   }
-
-  busy = true;
-  $("send").disabled = true;
-  showError("chat-error", "");
-  const thisView = view;
-  if (quote && !text) {
+  if (fromBox && quote && !typed) {
     showError("chat-error", "Type your question about the selected text.");
-    busy = false;
-    $("send").disabled = false;
     return;
   }
-  const quoted = quote;
-  const message = quoted ? `> ${quoted}\n\n${text}` : text;
-  setQuote("");
-  const files = pending;
-  pending = [];
-  showPending();
-  const attached = fileList(files);
+
+  setBusy(true);
+  showError("chat-error", "");
+  stopReading();
+  const thisView = view;
+  const quoted = fromBox ? quote : "";
+  const message = quoted ? `> ${quoted}\n\n${typed}` : typed;
+  const files = fromBox ? pending : [];
+  const removed = []; // messages being replaced, to restore if the request fails
+  if (fromBox) {
+    setQuote("");
+    pending = [];
+    showPending();
+    $("prompt").value = "";
+    resizePrompt();
+  } else {
+    let first = replaceFrom;
+    if (first.previousElementSibling?.classList.contains("files")) first = first.previousElementSibling;
+    while (first) {
+      removed.push(first);
+      first = first.nextElementSibling;
+    }
+    for (const element of removed) element.remove();
+  }
+  // Editing keeps the files that were attached to the question.
+  const kept = removed[0]?.classList.contains("files") ? removed[0].cloneNode(true) : null;
+  const attached = kept ?? fileList(files);
   $("messages").append(attached);
   const question = addMessage("user", message || "Please look at the attached file.");
   const answer = addMessage("assistant", "Thinking...");
   answer.classList.add("waiting");
   refreshPage();
-  $("prompt").value = "";
-  resizePrompt();
   scrollToBottom();
 
+  current = { id: crypto.randomUUID(), controller: new AbortController(), started: false };
   let reply = "";
-  let savedId = null;
-  let messageId = null;
-  let web = {};
+  let done = null;
   try {
     const response = await api("/api/chat", "POST", {
       message,
@@ -852,47 +962,58 @@ async function send() {
       project_id: projectId,
       files,
       web_search: searching(),
-    });
+      replace_from: fromBox ? null : Number(replaceFrom.dataset.id),
+      request_id: current.id,
+    }, current.controller.signal);
     await readEvents(response, (event) => {
       if (event.type === "error") throw new Error(event.message);
-      if (event.type === "done") {
-        savedId = event.conversation_id;
-        messageId = event.message_id;
-        web = { sources: event.sources, has_suggestions: event.has_suggestions };
-        attached.replaceChildren(...fileList(event.files).children);
-      }
+      if (event.type === "done") done = event;
       if (event.type === "chunk") {
+        const follow = nearBottom();
         reply += event.text;
+        current.started = true;
         answer.classList.remove("waiting");
         renderAnswer(answer, reply);
-        scrollToBottom();
+        if (follow) scrollToBottom();
       }
     });
-    if (savedId === null) throw new Error("The connection was cut off. Try again.");
+    if (!done) throw new Error("The connection was cut off. Try again.");
     if (thisView === view) {
-      currentId = savedId;
+      const follow = nearBottom();
+      currentId = done.conversation_id;
       setRoute();
-      addActions(answer, { id: messageId, content: reply, feedback: null, ...web });
-      scrollToBottom();
+      attached.replaceChildren(...fileList(done.files).children);
+      addEdit(question, done.question_id);
+      addActions(answer, {
+        id: done.message_id,
+        content: reply,
+        feedback: null,
+        sources: done.sources,
+        has_suggestions: done.has_suggestions,
+      });
+      if (follow) scrollToBottom();
     }
     await loadSidebar();
   } catch (error) {
     if (thisView === view) {
-      // Nothing was saved, so put the question back for another try.
+      // Nothing was saved, so put everything back as it was.
       attached.remove();
       question.remove();
-      pending = files;
-      setQuote(quoted);
-      showPending();
       answer.remove();
+      $("messages").append(...removed);
+      if (fromBox) {
+        pending = files;
+        setQuote(quoted);
+        showPending();
+        $("prompt").value = typed;
+        resizePrompt();
+      }
       refreshPage();
-      $("prompt").value = text;
-      resizePrompt();
-      showError("chat-error", error.message);
+      if (error.name !== "AbortError") showError("chat-error", error.message);
     }
   } finally {
-    busy = false;
-    $("send").disabled = false;
+    current = null;
+    setBusy(false);
   }
 }
 
@@ -912,7 +1033,8 @@ function resizePrompt() {
 
 $("composer").onsubmit = (event) => {
   event.preventDefault();
-  send();
+  if (busy) stopReply();
+  else send();
 };
 $("prompt").oninput = resizePrompt;
 $("prompt").onkeydown = (event) => {
@@ -1015,8 +1137,7 @@ $("account-button").onclick = (event) => {
   if (!hasGoogle) {
     items.push({ label: "Connect Google", run: () => location.assign("/api/auth/google/start") });
   }
-  const dark = document.documentElement.dataset.theme === "dark";
-  items.push({ label: dark ? "Light mode" : "Dark mode", run: () => setTheme(dark ? "light" : "dark") });
+  items.push({ label: "Account settings", run: openAccount });
   showMenu($("account-button"), [
     ...items,
     {
@@ -1034,8 +1155,17 @@ $("account-button").onclick = (event) => {
   ]);
 };
 
+function showThemeIcon() {
+  const dark = document.documentElement.dataset.theme === "dark";
+  for (const button of document.querySelectorAll(".theme-toggle")) {
+    setIcon(button, dark ? "sun" : "moon");
+    button.setAttribute("aria-label", dark ? "Switch to light mode" : "Switch to dark mode");
+  }
+}
+
 function setTheme(theme) {
   document.documentElement.dataset.theme = theme;
+  showThemeIcon();
   try {
     localStorage.setItem("theme", theme);
   } catch {
@@ -1061,30 +1191,49 @@ async function addEmail() {
 
 // ---------- All chats overlay ----------
 
+let selecting = false;
+
 const checkedIds = () =>
   [...$("manage-list").querySelectorAll("input:checked")].map((box) => Number(box.value));
+
+const shownChats = () => {
+  const query = $("manage-search").value.trim().toLowerCase();
+  return chats.filter((chat) => chat.title.toLowerCase().includes(query));
+};
 
 function updateSelection() {
   const count = checkedIds().length;
   $("delete-selected").disabled = count === 0;
   $("delete-selected").textContent = count ? `Delete ${count}` : "Delete";
-  $("select-all").checked = count > 0 && count === chats.length;
+  $("select-all").checked = count > 0 && count === $("manage-list").children.length;
+  $("manage-count").textContent = selecting
+    ? `${count} selected`
+    : `${chats.length} ${chats.length === 1 ? "chat" : "chats"}`;
 }
 
 function fillManageList() {
-  $("manage-empty").hidden = chats.length > 0;
+  const shown = shownChats();
+  $("manage-empty").hidden = shown.length > 0;
+  $("manage-dialog").classList.toggle("selecting", selecting);
+  $("select-mode").textContent = selecting ? "Cancel" : "Select";
   $("manage-list").replaceChildren(
-    ...chats.map((chat) => {
+    ...shown.map((chat) => {
       const item = document.createElement("li");
       const box = document.createElement("input");
       box.type = "checkbox";
       box.value = chat.id;
+      box.className = "selecting-only";
       box.setAttribute("aria-label", `Select ${chat.title}`);
       box.onchange = updateSelection;
       const title = document.createElement("button");
       title.type = "button";
       title.textContent = chat.title;
       title.onclick = () => {
+        if (selecting) {
+          box.checked = !box.checked;
+          updateSelection();
+          return;
+        }
         $("manage-dialog").close();
         openChat(chat.id);
       };
@@ -1096,10 +1245,23 @@ function fillManageList() {
 }
 
 function openManage() {
+  selecting = false;
+  $("manage-search").value = "";
   fillManageList();
   $("manage-dialog").showModal();
 }
+
 $("manage-close").onclick = () => $("manage-dialog").close();
+$("manage-new").onclick = () => {
+  $("manage-dialog").close();
+  newChat();
+  $("prompt").focus();
+};
+$("manage-search").oninput = fillManageList;
+$("select-mode").onclick = () => {
+  selecting = !selecting;
+  fillManageList();
+};
 $("select-all").onchange = () => {
   for (const box of $("manage-list").querySelectorAll("input")) box.checked = $("select-all").checked;
   updateSelection();
@@ -1135,6 +1297,89 @@ googleLogo.onload = () => {
   $("google-logo").hidden = false;
 }
 googleLogo.src = "google-g.svg";
+
+// ---------- Small controls ----------
+
+const closeSidebar = () => $("app").classList.add("collapsed");
+$("backdrop").onclick = closeSidebar;
+document.addEventListener("keydown", (event) => {
+  if (event.key === "Escape" && mobile.matches) closeSidebar();
+});
+$("top-new-chat").onclick = () => {
+  newChat();
+  $("prompt").focus();
+};
+
+for (const button of document.querySelectorAll(".theme-toggle")) {
+  button.onclick = () => {
+    setTheme(document.documentElement.dataset.theme === "dark" ? "light" : "dark");
+  };
+}
+showThemeIcon();
+
+for (const button of document.querySelectorAll(".reveal")) {
+  button.onclick = () => {
+    const input = $(button.dataset.for);
+    const hidden = input.type === "password";
+    input.type = hidden ? "text" : "password";
+    button.textContent = hidden ? "Hide" : "Show";
+  };
+}
+
+for (const button of $("examples").children) {
+  button.onclick = () => {
+    $("prompt").value = button.textContent;
+    resizePrompt();
+    $("prompt").focus();
+  };
+}
+
+// ---------- Account settings ----------
+
+function accountMessage(text, failed = false) {
+  $("account-message").textContent = text;
+  $("account-message").className = failed ? "error" : "";
+  $("account-message").hidden = !text;
+}
+
+function openAccount() {
+  $("password-form").reset();
+  $("delete-form").reset();
+  accountMessage("");
+  $("current-field").hidden = !hasPassword;
+  $("confirm-label").textContent = hasPassword ? "Password" : `Type "${username}" to confirm`;
+  $("delete-confirm").type = hasPassword ? "password" : "text";
+  $("account-dialog").showModal();
+}
+
+$("account-close").onclick = () => $("account-dialog").close();
+
+$("password-form").onsubmit = async (event) => {
+  event.preventDefault();
+  try {
+    await api("/api/me/password", "PUT", {
+      current: $("current-password").value,
+      new: $("new-password").value,
+    });
+    hasPassword = true;
+    openAccount();
+    accountMessage("Password changed.");
+  } catch (error) {
+    accountMessage(error.message, true);
+  }
+};
+
+$("delete-form").onsubmit = async (event) => {
+  event.preventDefault();
+  if (!$("delete-confirm").value) return;
+  try {
+    await api("/api/me/delete", "POST", { confirm: $("delete-confirm").value });
+    history.replaceState(null, "", location.pathname);
+    showAuth();
+  } catch (error) {
+    accountMessage(error.message, true);
+  }
+};
 
 // ---------- Start ----------
 

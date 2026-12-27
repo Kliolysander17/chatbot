@@ -42,6 +42,7 @@ def test_new_google_user_gets_an_account_once(server, monkeypatch):  # noqa: F81
     assert first.get("/api/me").json() == second.get("/api/me").json()
     assert first.get("/api/me").json()["username"] == "dinasari"
     assert first.get("/api/me").json()["google"] is True
+    assert first.get("/api/me").json()["has_password"] is False
 
 
 def test_matching_email_is_not_taken_over_but_can_be_connected(server, monkeypatch):  # noqa: F811

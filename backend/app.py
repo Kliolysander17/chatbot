@@ -5,7 +5,7 @@ import logging
 import secrets
 import sqlite3
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import replace
 from typing import Literal
 from urllib.parse import quote, urlsplit
@@ -28,6 +28,7 @@ from backend.files import (
 )
 from backend.gemini_client import MAX_TITLE_LENGTH, ChatError, make_title, stream_reply
 from backend.preferences import feedback_guidance
+from backend.ratelimit import Attempts
 
 logger = logging.getLogger(__name__)
 
@@ -86,6 +87,21 @@ class ChatMessage(BaseModel):
     project_id: int | None = None  # only used when starting a new chat
     files: list[Upload] = Field(default=[], max_length=3)
     web_search: bool = False
+    replace_from: int | None = None  # id of the question being edited or regenerated
+    request_id: str = Field(default="", max_length=64)  # used by the Stop button
+
+
+class Stop(BaseModel):
+    request_id: str = Field(min_length=1, max_length=64)
+
+
+class NewPassword(BaseModel):
+    current: str = Field(default="", max_length=200)
+    new: str = Field(max_length=200)
+
+
+class Confirmation(BaseModel):
+    confirm: str = Field(max_length=200)  # the password, or the username without one
 
 
 def create_app(db: Database | None = None) -> FastAPI:
@@ -93,6 +109,9 @@ def create_app(db: Database | None = None) -> FastAPI:
     db = db or Database(ROOT_DIR / "data" / "chatbot.db")
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
     google_logins: dict[str, dict] = {}  # Google logins in progress, by state
+    attempts = Attempts()
+    stopped: set[tuple[int, str]] = set()  # replies the user asked to stop
+    too_many = "Too many failed attempts. Try again in 15 minutes."
 
     @app.middleware("http")
     async def protect(request: Request, call_next):
@@ -148,12 +167,50 @@ def create_app(db: Database | None = None) -> FastAPI:
         return sign_in(response, user)
 
     @app.post("/api/login")
-    def log_in(body: Credentials, response: Response):
+    def log_in(body: Credentials, request: Request, response: Response):
+        address = request.client.host if request.client else "unknown"
+        account = f"login:{address}:{body.username.strip().lower()}"
+        if attempts.blocked(account, 5) or attempts.blocked(f"ip:{address}", 20):
+            raise HTTPException(429, too_many)
         try:
             user = auth.log_in(db, body.username, body.password)
         except auth.AuthError as error:
+            attempts.fail(account)
+            attempts.fail(f"ip:{address}")
             raise HTTPException(400, str(error)) from error
+        attempts.clear(account)
         return sign_in(response, user)
+
+    def check_password(user_id: int, password: str) -> None:
+        key = f"password:{user_id}"
+        if attempts.blocked(key, 5):
+            raise HTTPException(429, too_many)
+        if not auth.password_matches(db, user_id, password):
+            attempts.fail(key)
+            raise HTTPException(400, "Wrong password.")
+        attempts.clear(key)
+
+    @app.put("/api/me/password")
+    def change_password(body: NewPassword, response: Response, user: dict = Depends(current_user)):
+        if auth.has_password(db, user["id"]):
+            check_password(user["id"], body.current)
+        try:
+            password_hash = auth.hash_password(body.new)
+        except auth.AuthError as error:
+            raise HTTPException(400, str(error)) from error
+        db.set_password_hash(user["id"], password_hash)
+        sign_in(response, user)  # other devices are logged out, this one stays
+        return {"ok": True}
+
+    @app.post("/api/me/delete")
+    def delete_account(body: Confirmation, response: Response, user: dict = Depends(current_user)):
+        if auth.has_password(db, user["id"]):
+            check_password(user["id"], body.confirm)
+        elif body.confirm != user["username"]:
+            raise HTTPException(400, "Type your username exactly to confirm.")
+        db.delete_user(user["id"])
+        response.delete_cookie(COOKIE_NAME)
+        return {"ok": True}
 
     @app.get("/api/auth/google/start")
     def google_start(request: Request):
@@ -225,7 +282,11 @@ def create_app(db: Database | None = None) -> FastAPI:
 
     @app.get("/api/me")
     def me(user: dict = Depends(current_user)):
-        return user | {"email": db.get_email(user["id"]), "google": db.has_google(user["id"])}
+        return user | {
+            "email": db.get_email(user["id"]),
+            "google": db.has_google(user["id"]),
+            "has_password": auth.has_password(db, user["id"]),
+        }
 
     @app.put("/api/me/email")
     def add_email(body: Email, user: dict = Depends(current_user)):
@@ -363,6 +424,13 @@ def create_app(db: Database | None = None) -> FastAPI:
             raise HTTPException(404, "Project not found.")
         return {"ok": True}
 
+    @app.post("/api/chat/stop")
+    def stop_reply(body: Stop, user: dict = Depends(current_user)):
+        if len(stopped) > 1000:  # ids of replies that had already finished
+            stopped.clear()
+        stopped.add((user["id"], body.request_id))
+        return {"ok": True}
+
     @app.post("/api/chat")
     def chat(body: ChatMessage, user: dict = Depends(current_user)):
         try:
@@ -370,10 +438,8 @@ def create_app(db: Database | None = None) -> FastAPI:
         except FileError as error:
             raise HTTPException(400, str(error)) from error
         question = body.message.strip()
-        if not question and files:
+        if not question and files and body.replace_from is None:
             question = "Please look at the attached file."
-        if not question:
-            raise HTTPException(400, "Your question is empty. Type something first.")
         history = []
         project_id = body.project_id
         if body.conversation_id is not None:
@@ -382,6 +448,17 @@ def create_app(db: Database | None = None) -> FastAPI:
                 raise HTTPException(404, "Chat not found.")
             project_id = conversation["project_id"]
             history = db.get_messages(user["id"], body.conversation_id, with_data=True)
+        if body.replace_from is not None:
+            index = next((
+                i for i, message in enumerate(history)
+                if message["id"] == body.replace_from and message["role"] == "user"
+            ), None)
+            if index is None:
+                raise HTTPException(404, "Message not found.")
+            files = files or history[index]["files"]  # keep the original attachments
+            history = history[:index]
+        if not question:
+            raise HTTPException(400, "Your question is empty. Type something first.")
         project = None
         if project_id is not None:
             project = db.get_project(user["id"], project_id)
@@ -403,7 +480,18 @@ def create_app(db: Database | None = None) -> FastAPI:
             config = replace(config, system_prompt=f"{config.system_prompt}\n\n{guidance}")
         config = replace(config, web_search=body.web_search)
         history.append({"role": "user", "content": question, "files": files})
-        events = _reply_events(db, config, user["id"], body.conversation_id, project_id, history)
+        key = (user["id"], body.request_id)
+
+        def should_stop() -> bool:
+            if key not in stopped:
+                return False
+            stopped.discard(key)
+            return True
+
+        events = _reply_events(
+            db, config, user["id"], body.conversation_id, project_id, history,
+            body.replace_from, should_stop,
+        )
         return StreamingResponse(events, media_type="application/x-ndjson")
 
     app.mount("/", StaticFiles(directory=ROOT_DIR / "frontend", html=True), name="frontend")
@@ -428,6 +516,8 @@ def _reply_events(
     conversation_id: int | None,
     project_id: int | None,
     history: list[dict],
+    replace_from: int | None,
+    should_stop: Callable[[], bool],
 ) -> Iterator[str]:
     """Yield one JSON object per line: chunk, then done or error."""
 
@@ -444,6 +534,8 @@ def _reply_events(
                 continue
             chunks.append(chunk)
             yield line(type="chunk", text=chunk)
+            if should_stop():  # keep what has been written so far
+                break
     except ChatError as error:
         yield line(type="error", message=str(error))
         return
@@ -456,7 +548,9 @@ def _reply_events(
             existing = [chat["title"] for chat in db.list_conversations(user_id)]
             title = _unique_title(make_title(config, question, answer), existing)
             conversation_id = db.create_conversation(user_id, title, project_id)
-        message_id = db.add_exchange(user_id, conversation_id, question, answer, files, web)
+        message_id = db.add_exchange(
+            user_id, conversation_id, question, answer, files, web, replace_from
+        )
     except sqlite3.Error:
         logger.exception("Could not save the reply")
     if message_id:
@@ -465,6 +559,7 @@ def _reply_events(
             type="done",
             conversation_id=conversation_id,
             message_id=message_id,
+            question_id=question_saved["id"],
             files=question_saved["files"],
             sources=answer_saved["sources"],
             has_suggestions=answer_saved["has_suggestions"],
