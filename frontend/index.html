@@ -10,6 +10,7 @@
   <script src="theme.js"></script>
   <script src="vendor/marked.js" defer></script>
   <script src="vendor/purify.js" defer></script>
+  <script src="settings.js" defer></script>
   <script src="app.js" defer></script>
 </head>
 <body>
@@ -66,6 +67,8 @@
         </span>
         <small id="password-hint">At least 8 characters.</small>
       </div>
+      <label id="code-field" hidden>Code from your authenticator app <input id="login-code" inputmode="numeric" maxlength="12" autocomplete="one-time-code"></label>
+      <button type="button" id="forgot-link" class="link">Forgot password?</button>
       <p id="auth-error" class="error" role="alert" hidden></p>
       <button id="auth-submit" class="button primary">Log in</button>
       <a class="button google" href="/api/auth/google/start"><span id="google-logo" class="google-logo" hidden><img alt="" width="40" height="40"></span>Continue with Google</a>
@@ -190,21 +193,131 @@
     <p id="manage-empty">No chats found.</p>
   </dialog>
 
-  <dialog id="account-dialog" aria-labelledby="account-title">
-    <h2 id="account-title">Account settings</h2>
-    <form id="password-form" class="stack">
-      <label id="current-field">Current password <input id="current-password" type="password" autocomplete="current-password" maxlength="100"></label>
-      <label>New password <input id="new-password" type="password" autocomplete="new-password" maxlength="100"></label>
-      <small>At least 8 characters. Other devices will be logged out.</small>
-      <button class="button primary">Change password</button>
+  <dialog id="settings-dialog" aria-labelledby="settings-title">
+    <div class="settings-head">
+      <h2 id="settings-title">Settings</h2>
+      <button type="button" id="settings-close" class="icon-button" aria-label="Close">&times;</button>
+    </div>
+    <div class="settings-body">
+      <div class="settings-tabs" role="tablist"><button type="button" role="tab" data-tab="profile">Profile</button><button type="button" role="tab" data-tab="security">Account and security</button><button type="button" role="tab" data-tab="appearance">Appearance</button><button type="button" role="tab" data-tab="answers">Answers</button><button type="button" role="tab" data-tab="chat">Chat</button><button type="button" role="tab" data-tab="voice">Voice</button><button type="button" role="tab" data-tab="data">Data and privacy</button><button type="button" role="tab" data-tab="help">Help and about</button></div>
+      <div class="settings-panels">
+<section data-panel="profile">
+  <label class="row">Nickname<input data-setting="nickname" maxlength="40" placeholder="Used in greetings"></label>
+  <form id="username-form" class="row"><label for="new-username">Username</label><span class="inline"><input id="new-username" maxlength="30"><button class="button secondary">Change</button></span></form>
+  <div class="row"><span>Avatar color</span><span class="inline"><button type="button" class="swatch default" data-color="default" aria-label="default avatar color"></button><button type="button" class="swatch lavender" data-color="lavender" aria-label="lavender avatar color"></button><button type="button" class="swatch peach" data-color="peach" aria-label="peach avatar color"></button><button type="button" class="swatch pink" data-color="pink" aria-label="pink avatar color"></button><button type="button" class="swatch ochre" data-color="ochre" aria-label="ochre avatar color"></button></span></div>
+  <div class="row"><span>Profile picture</span><span class="inline"><button type="button" id="avatar-upload" class="button secondary">Upload</button><button type="button" id="avatar-remove" class="button secondary">Remove</button><input id="avatar-file" type="file" accept="image/png,image/jpeg,image/webp" hidden></span></div>
+</section>
+
+<section data-panel="security">
+  <h3>Password</h3>
+  <form id="password-form" class="stack">
+    <label id="current-field">Current password or emailed code <input id="current-password" type="password" autocomplete="current-password" maxlength="100"></label>
+    <label>New password <input id="new-password" type="password" autocomplete="new-password" maxlength="100"></label>
+    <small>At least 8 characters. Other devices will be logged out.</small>
+    <button class="button primary" id="password-button">Change password</button>
+  </form>
+  <h3>Email</h3>
+  <p id="email-status"></p>
+  <form id="email-form" class="stack">
+    <label>Email <input id="new-email" type="text" inputmode="email" maxlength="254"></label>
+    <label class="needs-confirm">Password or emailed code <input type="password" id="email-confirm" maxlength="200"></label>
+    <button class="button secondary">Save email</button>
+  </form>
+  <div id="verify-box" class="inline"><button type="button" id="verify-send" class="button secondary">Send verification code</button><input id="verify-code" inputmode="numeric" maxlength="6" placeholder="6-digit code" aria-label="Verification code"><button type="button" id="verify-check" class="button secondary">Verify</button></div>
+  <h3>Google</h3>
+  <p id="google-status"></p>
+  <button type="button" id="google-button" class="button secondary"></button>
+  <h3>Two-step verification</h3>
+  <p id="totp-status"></p>
+  <button type="button" id="totp-button" class="button secondary"></button>
+  <div id="totp-setup" class="stack" hidden>
+    <p>Scan this with an authenticator app, or type the key into it.</p>
+    <img id="totp-qr" alt="QR code for your authenticator app" width="180" height="180">
+    <code id="totp-secret"></code>
+    <label>Code from the app <input id="totp-code" inputmode="numeric" maxlength="6"></label>
+    <button type="button" id="totp-enable" class="button primary">Turn on</button>
+  </div>
+  <div id="recovery" class="stack" hidden><p>Save these recovery codes somewhere safe. Each works once, and they are shown only now.</p><pre id="recovery-codes"></pre></div>
+  <h3>Where you are logged in</h3>
+  <ul id="session-list" class="plain"></ul>
+  <div class="inline"><button type="button" id="logout-here" class="button secondary">Log out</button><button type="button" id="logout-all" class="button secondary">Log out of all devices</button></div>
+</section>
+
+<section data-panel="appearance">
+  <label class="row">Theme<select data-setting="theme"><option value="system">Follow device</option><option value="light">Light</option><option value="dark">Dark</option></select></label>
+  <label class="row">Text size<select data-setting="text_size"><option value="small">Small</option><option value="medium">Medium</option><option value="large">Large</option></select></label>
+  <label class="row">Chat width<select data-setting="width"><option value="narrow">Narrow</option><option value="medium">Medium</option><option value="wide">Wide</option></select></label>
+  <label class="row">Sidebar when the app opens<select data-setting="sidebar"><option value="open">Open</option><option value="closed">Closed</option></select></label>
+  <label class="row"><span>Reduce motion</span><input type="checkbox" role="switch" data-setting="reduce_motion"></label>
+</section>
+
+<section data-panel="answers">
+  <label class="block">Your instructions<textarea data-setting="instructions" rows="4" maxlength="2000" placeholder="For example: I study biology. Use examples from daily life."></textarea></label>
+  <label class="row">Answer length<select data-setting="length"><option value="default">Default</option><option value="short">Short</option><option value="detailed">Detailed</option></select></label>
+  <label class="row">Tone<select data-setting="tone"><option value="default">Default</option><option value="casual">Casual</option><option value="formal">Formal</option></select></label>
+  <label class="row">Answer language<select data-setting="language"><option value="auto">Same as my question</option><option value="id">Indonesian</option><option value="en">English</option></select></label>
+  <h3>Learned from your ratings</h3>
+  <ul id="rating-list" class="plain"></ul>
+  <button type="button" id="ratings-reset" class="button secondary">Reset ratings</button>
+</section>
+
+<section data-panel="chat">
+  <label class="row"><span>Web search on by default<small>Depends on your Gemini tier.</small></span><input type="checkbox" role="switch" data-setting="web_search"></label>
+  <label class="row"><span>Enter sends the message<small>When off, Enter adds a new line and Ctrl+Enter sends.</small></span><input type="checkbox" role="switch" data-setting="enter_sends"></label>
+  <label class="row"><span>Follow new text while it is written</span><input type="checkbox" role="switch" data-setting="auto_scroll"></label>
+  <label class="row"><span>Let Gemini write chat titles<small>Off saves one request per new chat.</small></span><input type="checkbox" role="switch" data-setting="auto_title"></label>
+</section>
+
+<section data-panel="voice">
+  <label class="row">Read aloud voice<select data-setting="voice" id="voice-list"></select></label>
+  <label class="row">Speed<span class="inline"><input type="range" data-setting="rate" min="0.5" max="2" step="0.1"><output id="rate-value"></output></span></label>
+  <button type="button" id="voice-test" class="button secondary">Test voice</button>
+</section>
+
+<section data-panel="data">
+  <h3>Export your chats</h3>
+  <div class="inline"><a class="button secondary" href="/api/me/export?format=md" download>Markdown</a><a class="button secondary" href="/api/me/export?format=json" download>JSON</a></div>
+  <label class="row">Delete chats not used for<select data-setting="delete_after_days"><option value="0">Never</option><option value="30">30 days</option><option value="90">90 days</option><option value="365">1 year</option></select></label>
+  <h3>What is sent to Gemini</h3>
+  <p>Your question, the earlier messages and files in that chat, project files and instructions, your answer settings and nickname, and short notes from your ratings. Your password, email, and username are not sent. On the free tier, Google may use this data to improve its products.</p>
+  <h3>Delete</h3>
+  <button type="button" id="delete-chats" class="button danger-button">Delete all chats</button>
+  <form id="delete-form" class="stack">
+    <label><span id="confirm-label"></span> <input id="delete-confirm" type="password" maxlength="200"></label>
+    <small>Deletes your account, chats, projects, and files. This cannot be undone.</small>
+    <button class="button danger-button">Delete account</button>
+  </form>
+</section>
+
+<section data-panel="help">
+  <h3>Keyboard shortcuts</h3>
+  <dl class="keys"><dt>Ctrl + K</dt><dd>Search chats</dd><dt>Ctrl + Shift + O</dt><dd>New chat</dd><dt>Ctrl + ,</dt><dd>Settings</dd><dt>Esc</dt><dd>Stop the answer, or close a window</dd><dt>Shift + Enter</dt><dd>New line</dd></dl>
+  <h3>About</h3>
+  <p id="about-version"></p>
+  <p id="about-links"></p>
+</section>
+</div>
+    </div>
+    <div class="settings-foot">
+      <p id="settings-message" role="status"></p>
+      <button type="button" id="send-code" class="chip-button">Email me a code</button>
+    </div>
+  </dialog>
+
+  <dialog id="forgot-dialog" aria-labelledby="forgot-title">
+    <form id="forgot-form">
+      <h2 id="forgot-title">Reset your password</h2>
+      <label>Your account email <input id="forgot-email" type="text" inputmode="email" maxlength="254"></label>
+      <div id="forgot-step2" hidden>
+        <label>6-digit code <input id="forgot-code" inputmode="numeric" maxlength="6" autocomplete="one-time-code"></label>
+        <label>New password <input id="forgot-password" type="password" maxlength="100" autocomplete="new-password"></label>
+      </div>
+      <p id="forgot-message" role="status"></p>
+      <div class="dialog-actions">
+        <button type="button" id="forgot-cancel" class="button secondary">Cancel</button>
+        <button id="forgot-submit" class="button primary">Send code</button>
+      </div>
     </form>
-    <form id="delete-form" class="stack">
-      <label><span id="confirm-label">Password</span> <input id="delete-confirm" type="password" maxlength="200"></label>
-      <small>Deletes your account, chats, projects, and files. This cannot be undone.</small>
-      <button class="button danger-button">Delete account</button>
-    </form>
-    <p id="account-message" role="status" hidden></p>
-    <div class="dialog-actions"><button type="button" id="account-close" class="button secondary">Close</button></div>
   </dialog>
 
   <dialog id="dialog">

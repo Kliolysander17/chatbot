@@ -2,6 +2,7 @@
 
 import json
 import sqlite3
+import time
 from collections.abc import Iterator
 from contextlib import contextmanager
 from pathlib import Path
@@ -48,7 +49,36 @@ CREATE TABLE IF NOT EXISTS sessions (
     user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
     expires_at INTEGER NOT NULL
 );
+CREATE TABLE IF NOT EXISTS email_codes (
+    user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+    purpose TEXT NOT NULL,
+    email TEXT NOT NULL,
+    code_hash TEXT NOT NULL,
+    expires_at INTEGER NOT NULL,
+    tries INTEGER NOT NULL DEFAULT 0,
+    PRIMARY KEY (user_id, purpose)
+);
 """
+
+# Columns added after the first version: table -> {column: type}
+NEW_COLUMNS = {
+    "users": {
+        "email_verified": "INTEGER NOT NULL DEFAULT 0",
+        "settings": "TEXT",
+        "avatar": "BLOB",
+        "avatar_mime": "TEXT",
+        "totp_secret": "TEXT",
+        "totp_enabled": "INTEGER NOT NULL DEFAULT 0",
+        "totp_last_step": "INTEGER NOT NULL DEFAULT 0",
+        "recovery_codes": "TEXT",
+    },
+    "sessions": {
+        "user_agent": "TEXT NOT NULL DEFAULT ''",
+        "created_at": "INTEGER NOT NULL DEFAULT 0",
+        "last_seen": "INTEGER NOT NULL DEFAULT 0",
+    },
+    "conversations": {"updated_at": "INTEGER NOT NULL DEFAULT 0"},
+}
 
 
 class Database:
@@ -60,6 +90,15 @@ class Database:
         with self._connect() as conn:
             conn.executescript(SCHEMA)
             self._upgrade(conn)
+            for table, columns in NEW_COLUMNS.items():
+                existing = {row["name"] for row in conn.execute(f"PRAGMA table_info({table})")}
+                for column, kind in columns.items():
+                    if column not in existing:  # names come from the constant above
+                        conn.execute(f"ALTER TABLE {table} ADD COLUMN {column} {kind}")
+            # Chats from before this column count as used today.
+            conn.execute(
+                "UPDATE conversations SET updated_at = ? WHERE updated_at = 0", (int(time.time()),)
+            )
 
     def _upgrade(self, conn: sqlite3.Connection) -> None:
         """Add columns that databases from earlier versions do not have."""
@@ -170,11 +209,15 @@ class Database:
         with self._connect() as conn:
             conn.execute("DELETE FROM users WHERE id = ?", (user_id,))
 
-    def add_session(self, token_hash: str, user_id: int, expires_at: int) -> None:
+    def add_session(
+        self, token_hash: str, user_id: int, expires_at: int, user_agent: str = ""
+    ) -> None:
+        now = int(time.time())
         with self._connect() as conn:
             conn.execute(
-                "INSERT INTO sessions (token_hash, user_id, expires_at) VALUES (?, ?, ?)",
-                (token_hash, user_id, expires_at),
+                "INSERT INTO sessions (token_hash, user_id, expires_at, user_agent, created_at, "
+                "last_seen) VALUES (?, ?, ?, ?, ?, ?)",
+                (token_hash, user_id, expires_at, user_agent, now, now),
             )
 
     def get_session_user(self, token_hash: str, now: int) -> dict | None:
@@ -185,6 +228,11 @@ class Database:
                 "WHERE s.token_hash = ? AND s.expires_at > ?",
                 (token_hash, now),
             ).fetchone()
+            if row:
+                conn.execute(
+                    "UPDATE sessions SET last_seen = ? WHERE token_hash = ? AND last_seen < ?",
+                    (now, token_hash, now - 60),
+                )
             return dict(row) if row else None
 
     def delete_session(self, token_hash: str) -> None:
@@ -202,7 +250,8 @@ class Database:
     def create_conversation(self, user_id: int, title: str, project_id: int | None = None) -> int:
         with self._connect() as conn:
             cursor = conn.execute(
-                "INSERT INTO conversations (user_id, title) VALUES (?, ?)", (user_id, title)
+                "INSERT INTO conversations (user_id, title, updated_at) VALUES (?, ?, ?)",
+                (user_id, title, int(time.time())),
             )
         if project_id is not None:
             self.move_conversation(user_id, cursor.lastrowid, project_id)
@@ -323,6 +372,10 @@ class Database:
                 [(question_id, f["name"], f["mime_type"], f["data"]) for f in files or []],
             )
             answer_id = conn.execute(insert, (conversation_id, "assistant", answer)).lastrowid
+            conn.execute(
+                "UPDATE conversations SET updated_at = ? WHERE id = ?",
+                (int(time.time()), conversation_id),
+            )
             if web:
                 conn.execute(
                     "UPDATE messages SET sources = ?, suggestions = ? WHERE id = ?",
@@ -477,3 +530,150 @@ class Database:
                 [(conversation_id, user_id) for conversation_id in conversation_ids],
             )
             return cursor.rowcount
+
+    # ---- account and settings (callers pass the logged-in user's id) ----
+
+    def _run(self, query: str, values: tuple) -> int:
+        with self._connect() as conn:
+            return conn.execute(query, values).rowcount
+
+    def _one(self, query: str, values: tuple) -> sqlite3.Row | None:
+        with self._connect() as conn:
+            return conn.execute(query, values).fetchone()
+
+    def get_account(self, user_id: int) -> dict:
+        row = self._one(
+            "SELECT email, email_verified, google_sub IS NOT NULL AS google, "
+            "password_hash != '!' AS has_password, totp_enabled AS two_factor, "
+            "avatar IS NOT NULL AS has_avatar FROM users WHERE id = ?",
+            (user_id,),
+        )
+        flags = ("email_verified", "google", "has_password", "two_factor", "has_avatar")
+        return {"email": row["email"]} | {name: bool(row[name]) for name in flags}
+
+    def get_settings(self, user_id: int) -> str | None:
+        row = self._one("SELECT settings FROM users WHERE id = ?", (user_id,))
+        return row["settings"] if row else None
+
+    def set_settings(self, user_id: int, settings: str) -> None:
+        self._run("UPDATE users SET settings = ? WHERE id = ?", (settings, user_id))
+
+    def rename_user(self, user_id: int, username: str) -> bool:
+        try:
+            return self._run("UPDATE users SET username = ? WHERE id = ?", (username, user_id)) == 1
+        except sqlite3.IntegrityError:
+            return False
+
+    def set_avatar(self, user_id: int, data: bytes | None, mime_type: str | None) -> None:
+        self._run(
+            "UPDATE users SET avatar = ?, avatar_mime = ? WHERE id = ?", (data, mime_type, user_id)
+        )
+
+    def get_avatar(self, user_id: int) -> tuple[bytes, str] | None:
+        row = self._one("SELECT avatar, avatar_mime FROM users WHERE id = ?", (user_id,))
+        return (row["avatar"], row["avatar_mime"]) if row and row["avatar"] else None
+
+    def set_email(self, user_id: int, email: str) -> bool:
+        """Change the email. It becomes unverified and old codes stop working."""
+        try:
+            changed = self._run(
+                "UPDATE users SET email = ?, email_verified = 0 WHERE id = ?", (email, user_id)
+            )
+        except sqlite3.IntegrityError:
+            return False
+        self._run("DELETE FROM email_codes WHERE user_id = ?", (user_id,))
+        return changed == 1
+
+    def mark_email_verified(self, user_id: int) -> None:
+        self._run("UPDATE users SET email_verified = 1 WHERE id = ?", (user_id,))
+
+    def save_code(self, user_id: int, purpose: str, email: str, code_hash: str) -> None:
+        self._run(
+            "INSERT OR REPLACE INTO email_codes (user_id, purpose, email, code_hash, expires_at) "
+            "VALUES (?, ?, ?, ?, ?)",
+            (user_id, purpose, email, code_hash, int(time.time()) + 15 * 60),
+        )
+
+    def use_code(self, user_id: int, purpose: str, email: str, code_hash: str) -> bool:
+        """True once for the right code. Each code allows five tries."""
+        key = (user_id, purpose, email, int(time.time()))
+        where = "user_id = ? AND purpose = ? AND email = ? AND expires_at > ? AND tries < 5"
+        with self._connect() as conn:
+            counted = conn.execute(f"UPDATE email_codes SET tries = tries + 1 WHERE {where}", key)
+            if counted.rowcount == 0:  # no code, expired, or out of tries
+                return False
+            cursor = conn.execute(
+                "DELETE FROM email_codes WHERE user_id = ? AND purpose = ? AND email = ? "
+                "AND expires_at > ? AND tries <= 5 AND code_hash = ?",
+                (*key, code_hash),
+            )
+            return cursor.rowcount == 1
+
+    def unlink_google(self, user_id: int) -> None:
+        self._run("UPDATE users SET google_sub = NULL WHERE id = ?", (user_id,))
+
+    def list_sessions(self, user_id: int) -> list[dict]:
+        with self._connect() as conn:
+            rows = conn.execute(
+                "SELECT rowid AS id, token_hash, user_agent, created_at, last_seen FROM sessions "
+                "WHERE user_id = ? AND expires_at > ? ORDER BY last_seen DESC",
+                (user_id, int(time.time())),
+            )
+            return [dict(row) for row in rows]
+
+    def delete_session_by_id(self, user_id: int, session_id: int) -> bool:
+        return self._run(
+            "DELETE FROM sessions WHERE rowid = ? AND user_id = ?", (session_id, user_id)
+        ) == 1
+
+    def delete_all_sessions(self, user_id: int) -> None:
+        self._run("DELETE FROM sessions WHERE user_id = ?", (user_id,))
+
+    def get_two_factor(self, user_id: int) -> dict:
+        row = self._one(
+            "SELECT totp_secret, totp_enabled, totp_last_step FROM users WHERE id = ?", (user_id,)
+        )
+        return {
+            "secret": row["totp_secret"],
+            "enabled": bool(row["totp_enabled"]),
+            "last_step": row["totp_last_step"],
+        }
+
+    def set_two_factor(
+        self, user_id: int, secret: str | None, enabled: bool, recovery: list[str]
+    ) -> None:
+        self._run(
+            "UPDATE users SET totp_secret = ?, totp_enabled = ?, totp_last_step = 0, "
+            "recovery_codes = ? WHERE id = ?",
+            (secret, int(enabled), json.dumps(recovery), user_id),
+        )
+
+    def set_totp_step(self, user_id: int, step: int) -> None:
+        self._run("UPDATE users SET totp_last_step = ? WHERE id = ?", (step, user_id))
+
+    def use_recovery_code(self, user_id: int, code_hash: str) -> bool:
+        with self._connect() as conn:
+            conn.execute("BEGIN IMMEDIATE")  # so one code cannot be used twice at once
+            row = conn.execute(
+                "SELECT recovery_codes FROM users WHERE id = ?", (user_id,)
+            ).fetchone()
+            codes = json.loads(row["recovery_codes"] or "[]")
+            if code_hash not in codes:
+                return False
+            codes.remove(code_hash)
+            conn.execute(
+                "UPDATE users SET recovery_codes = ? WHERE id = ?", (json.dumps(codes), user_id)
+            )
+            return True
+
+    def clear_ratings(self, user_id: int) -> None:
+        self._run(
+            "UPDATE messages SET feedback = NULL, feedback_note = NULL WHERE conversation_id IN "
+            "(SELECT id FROM conversations WHERE user_id = ?)",
+            (user_id,),
+        )
+
+    def delete_older_than(self, user_id: int, moment: int) -> None:
+        self._run(
+            "DELETE FROM conversations WHERE user_id = ? AND updated_at < ?", (user_id, moment)
+        )

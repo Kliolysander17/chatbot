@@ -13,10 +13,7 @@ let quote = ""; // selected answer text the next question is about
 let pending = []; // files chosen but not sent yet: {name, size, data}
 let busy = false;
 let current = null; // the reply being written: {id, controller, started}
-let hasPassword = true;
 let username = "";
-let hasEmail = false;
-let hasGoogle = false;
 
 // ---------- Address bar: reloading stays on the same page ----------
 
@@ -35,19 +32,43 @@ function restore(route) {
 
 // ---------- Greeting ----------
 
+const recentGreetings = [];
+
 function greet() {
-  const hour = new Date().getHours();
-  const time = hour < 11 ? "Good morning" : hour < 17 ? "Good afternoon" : "Good evening";
+  const now = new Date();
+  const hour = now.getHours();
+  const time = hour < 11 ? "Good morning" : hour < 15 ? "Good afternoon" : hour < 18 ? "Nice to see you this afternoon" : "Good evening";
+  const day = now.toLocaleDateString("en-US", { weekday: "long" });
+  const name = settings.nickname || username;
   const greetings = [
-    `${time}, ${username}.`,
-    `What are you curious about, ${username}?`,
-    `Ready when you are, ${username}.`,
-    `What shall we figure out today?`,
-    `Got a question, ${username}? Let's hear it.`,
-    `Where should we start?`,
-    `What's on your mind, ${username}?`,
-  ].filter((text) => text !== $("greeting").textContent);
-  $("greeting").textContent = greetings[Math.floor(Math.random() * greetings.length)];
+    `${time}, ${name}.`,
+    `What are you curious about, ${name}?`,
+    `Ready when you are, ${name}.`,
+    "What shall we figure out today?",
+    `Got a question, ${name}? Let's hear it.`,
+    "Where should we start?",
+    `What's on your mind, ${name}?`,
+    `Happy ${day}, ${name}.`,
+    `${day} is a good day to learn something.`,
+    `Back again, ${name}. What's next?`,
+    "Ask the question you've been putting off.",
+    "Big question or small one?",
+    `Pick a topic, ${name}. I'm listening.`,
+    "What would you like to understand better?",
+    "Stuck on something? Show me.",
+    "Let's turn a question into an answer.",
+    `What are we working on, ${name}?`,
+    "Start anywhere. We can sort it out as we go.",
+    `Good to have you here, ${name}.`,
+    "Which puzzle is it today?",
+    ...(hour < 5 || hour >= 22 ? [`Still up, ${name}?`, "A late-night question? Go ahead."] : []),
+    ...(hour >= 5 && hour < 11 ? [`Fresh start, ${name}. What first?`, "Coffee first, or a question?"] : []),
+    ...(now.getDay() % 6 === 0 ? [`Weekend project, ${name}?`] : []),
+  ].filter((text) => !recentGreetings.includes(text));
+  const chosen = greetings[Math.floor(Math.random() * greetings.length)];
+  recentGreetings.push(chosen);
+  if (recentGreetings.length > 8) recentGreetings.shift();
+  $("greeting").textContent = chosen;
 }
 
 // ---------- Server requests ----------
@@ -83,6 +104,10 @@ function setMode(next) {
   $("auth-submit").textContent = label;
   $("username-label").textContent = mode === "login" ? "Email or username" : "Username";
   $("username-hint").hidden = mode === "login";
+  $("forgot-link").hidden = mode !== "login";
+  $("code-field").hidden = true;
+  $("login-code").value = "";
+  googleStep = false;
   $("password-hint").hidden = mode === "login";
   $("email-field").hidden = mode === "login";
   $("password").autocomplete = mode === "login" ? "current-password" : "new-password";
@@ -93,7 +118,8 @@ function setMode(next) {
 
 function showAuth() {
   $("manage-dialog").close();
-  $("account-dialog").close();
+  $("settings-dialog").close();
+  $("code-field").hidden = true;
   if (!$("app").hidden) setMode("login"); // after logging out
   $("search").value = "";
   $("chats-heading").textContent = "Chats";
@@ -117,16 +143,14 @@ function showAuth() {
 }
 
 async function showApp(user) {
+  account = user;
+  settings = user.settings;
+  username = user.username;
+  applySettings();
   $("auth").hidden = true;
   $("app").hidden = false;
-  $("app").classList.toggle("collapsed", mobile.matches);
-  $("account-name").textContent = user.username;
-  $("avatar").textContent = user.username[0].toUpperCase();
-  username = user.username;
-  // Accounts made before email login can add one from the account menu.
-  hasEmail = Boolean(user.email);
-  hasGoogle = Boolean(user.google);
-  hasPassword = user.has_password !== false;
+  $("app").classList.toggle("collapsed", mobile.matches || settings.sidebar === "closed");
+  showAvatar();
   const route = location.hash; // read it before newChat() clears it
   newChat();
   await loadSidebar();
@@ -136,17 +160,34 @@ async function showApp(user) {
 $("tab-login").onclick = () => setMode("login");
 $("tab-signup").onclick = () => setMode("signup");
 
+let googleStep = false; // a Google login waiting for an authenticator code
+
+function needCode(result) {
+  if (!result.need_code) return false;
+  $("code-field").hidden = false;
+  $("login-code").focus();
+  return true;
+}
+
 $("auth-form").onsubmit = async (event) => {
   event.preventDefault();
   showError("auth-error", "");
   $("auth-submit").disabled = true;
   try {
+    if (googleStep) {
+      await api("/api/auth/google/code", "POST", { code: $("login-code").value });
+      googleStep = false;
+      $("auth-form").reset();
+      await showApp(await (await api("/api/me")).json());
+      return;
+    }
     const response = await api(mode === "login" ? "/api/login" : "/api/register", "POST", {
       username: $("username").value,
       password: $("password").value,
       email: mode === "signup" ? $("email").value : "",
+      code: $("login-code").value,
     });
-    await response.json();
+    if (needCode(await response.json())) return;
     const user = await (await api("/api/me")).json();
     $("auth-form").reset();
     await showApp(user);
@@ -244,11 +285,17 @@ function showMenu(anchor, items) {
     }),
   );
   menu.hidden = false;
-  // Open below the button, or above it near the bottom of the screen.
+  // From the sidebar the menu opens beside it, so it does not cover the chat list.
   const box = anchor.getBoundingClientRect();
-  const below = box.bottom + menu.offsetHeight < window.innerHeight;
-  menu.style.top = `${below ? box.bottom + 4 : box.top - menu.offsetHeight - 4}px`;
-  menu.style.left = `${Math.max(8, box.right - menu.offsetWidth)}px`;
+  const sidebar = anchor.closest(".sidebar")?.getBoundingClientRect();
+  const beside = sidebar && !mobile.matches;
+  const gap = 10;
+  let top = beside ? box.top - 4 : box.bottom + gap;
+  if (top + menu.offsetHeight > window.innerHeight - 8) {
+    top = beside ? window.innerHeight - menu.offsetHeight - 8 : box.top - menu.offsetHeight - gap;
+  }
+  menu.style.top = `${Math.max(8, top)}px`;
+  menu.style.left = `${beside ? sidebar.right + gap : Math.max(8, box.right - menu.offsetWidth)}px`;
   menu.firstChild.focus();
 }
 
@@ -260,15 +307,16 @@ document.addEventListener("keydown", (event) => {
 });
 
 // Resolves to the typed text (or true) when confirmed, and null when cancelled.
-function ask({ title, text = "", value, ok }) {
+function ask({ title, text = "", value, ok, secret = false }) {
   const dialog = $("dialog");
   const input = $("dialog-input");
   $("dialog-title").textContent = title;
   $("dialog-text").textContent = text;
   $("dialog-ok").textContent = ok;
   input.hidden = value === undefined;
+  input.type = secret ? "password" : "text";
   input.value = value ?? "";
-  input.maxLength = { "What was wrong?": 300, "Add email": 254 }[title] ?? 60;
+  input.maxLength = { "What was wrong?": 300, "Authenticator code": 12 }[title] ?? (secret ? 200 : 60);
   dialog.returnValue = "";
   dialog.showModal();
   if (value !== undefined) input.select();
@@ -721,11 +769,11 @@ let speaking = null; // the button that is reading now
 
 function stopReading() {
   window.speechSynthesis?.cancel();
-  if (speaking) setIcon(speaking, "speak");
+  if (speaking && speaking.id !== "voice-test") setIcon(speaking, "speak");
   speaking = null;
 }
 
-function readAloud(text, button) {
+function readAloud(text, button, label) {
   if (!window.speechSynthesis) {
     showError("chat-error", "This browser cannot read text aloud.");
     return;
@@ -740,10 +788,13 @@ function readAloud(text, button) {
   const sentences = text.match(/[^.!?\n]+[.!?]*/g)?.filter((part) => part.trim()) ?? [];
   if (!sentences.length) return;
   speaking = button;
-  setIcon(button, "stop");
+  if (!label) setIcon(button, "stop");
   sentences.forEach((sentence, index) => {
     const speech = new SpeechSynthesisUtterance(sentence);
     speech.lang = indonesian ? "id-ID" : "en-US";
+    speech.rate = settings.rate ?? 1;
+    const voice = window.speechSynthesis.getVoices().find((item) => item.name === settings.voice);
+    if (voice) Object.assign(speech, { voice, lang: voice.lang });
     if (index === sentences.length - 1) {
       speech.onend = () => {
         if (speaking === button) stopReading();
@@ -794,7 +845,7 @@ function editQuestion(question) {
   const input = document.createElement("textarea");
   input.value = text;
   input.rows = 3;
-  input.maxLength = 18000;
+  input.maxLength = { "What was wrong?": 300, "Authenticator code": 12 }[title] ?? (secret ? 200 : 60);
   input.setAttribute("aria-label", "Edit your question");
   const note = document.createElement("small");
   note.textContent = "Messages after this one will be replaced.";
@@ -838,6 +889,7 @@ function newChat(project = null) {
   $("messages").replaceChildren();
   showError("chat-error", "");
   setQuote("");
+  $("search-toggle").setAttribute("aria-pressed", Boolean(settings.web_search));
   greet();
   refreshPage();
   markActive();
@@ -974,7 +1026,7 @@ async function send({ replaceFrom = null, text = null } = {}) {
         current.started = true;
         answer.classList.remove("waiting");
         renderAnswer(answer, reply);
-        if (follow) scrollToBottom();
+        if (follow && settings.auto_scroll) scrollToBottom();
       }
     });
     if (!done) throw new Error("The connection was cut off. Try again.");
@@ -991,7 +1043,7 @@ async function send({ replaceFrom = null, text = null } = {}) {
         sources: done.sources,
         has_suggestions: done.has_suggestions,
       });
-      if (follow) scrollToBottom();
+      if (follow && settings.auto_scroll) scrollToBottom();
     }
     await loadSidebar();
   } catch (error) {
@@ -1038,8 +1090,9 @@ $("composer").onsubmit = (event) => {
 };
 $("prompt").oninput = resizePrompt;
 $("prompt").onkeydown = (event) => {
-  // Enter sends, Shift+Enter adds a new line.
-  if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
+  // Enter sends and Shift+Enter adds a line, unless the user chose Ctrl+Enter to send.
+  const sends = settings.enter_sends ? !event.shiftKey : event.ctrlKey || event.metaKey;
+  if (event.key === "Enter" && sends && !event.isComposing) {
     event.preventDefault();
     send();
   }
@@ -1132,60 +1185,29 @@ $("open-sidebar").onclick = (event) => {
 
 $("account-button").onclick = (event) => {
   event.stopPropagation();
-  const items = [];
-  if (!hasEmail) items.push({ label: "Add email", run: addEmail });
-  if (!hasGoogle) {
-    items.push({ label: "Connect Google", run: () => location.assign("/api/auth/google/start") });
-  }
-  items.push({ label: "Account settings", run: openAccount });
   showMenu($("account-button"), [
-    ...items,
-    {
-      label: "Log out",
-      run: async () => {
-        try {
-          await api("/api/logout", "POST");
-          history.replaceState(null, "", location.pathname);
-          showAuth();
-        } catch (error) {
-          showError("chat-error", error.message);
-        }
-      },
-    },
+    { label: "Settings", run: () => openSettings() },
+    { label: "Log out", run: logOut },
   ]);
 };
 
-function showThemeIcon() {
-  const dark = document.documentElement.dataset.theme === "dark";
-  for (const button of document.querySelectorAll(".theme-toggle")) {
-    setIcon(button, dark ? "sun" : "moon");
-    button.setAttribute("aria-label", dark ? "Switch to light mode" : "Switch to dark mode");
-  }
-}
-
-function setTheme(theme) {
-  document.documentElement.dataset.theme = theme;
-  showThemeIcon();
+async function logOut() {
   try {
-    localStorage.setItem("theme", theme);
-  } catch {
-    // The choice then lasts until the page is reloaded.
-  }
-}
-
-async function addEmail() {
-  const email = await ask({
-    title: "Add email",
-    text: "You can then log in with this email.",
-    value: "",
-    ok: "Save",
-  });
-  if (email === null) return;
-  try {
-    await api("/api/me/email", "PUT", { email });
-    hasEmail = true;
+    await api("/api/logout", "POST");
+    history.replaceState(null, "", location.pathname);
+    showAuth();
   } catch (error) {
     showError("chat-error", error.message);
+  }
+}
+
+function showThemeIcon() {
+  const dark = document.documentElement.dataset.theme === "dark";
+  initSettings();
+
+for (const button of document.querySelectorAll(".theme-toggle")) {
+    setIcon(button, dark ? "sun" : "moon");
+    button.setAttribute("aria-label", dark ? "Switch to light mode" : "Switch to dark mode");
   }
 }
 
@@ -1334,53 +1356,6 @@ for (const button of $("examples").children) {
   };
 }
 
-// ---------- Account settings ----------
-
-function accountMessage(text, failed = false) {
-  $("account-message").textContent = text;
-  $("account-message").className = failed ? "error" : "";
-  $("account-message").hidden = !text;
-}
-
-function openAccount() {
-  $("password-form").reset();
-  $("delete-form").reset();
-  accountMessage("");
-  $("current-field").hidden = !hasPassword;
-  $("confirm-label").textContent = hasPassword ? "Password" : `Type "${username}" to confirm`;
-  $("delete-confirm").type = hasPassword ? "password" : "text";
-  $("account-dialog").showModal();
-}
-
-$("account-close").onclick = () => $("account-dialog").close();
-
-$("password-form").onsubmit = async (event) => {
-  event.preventDefault();
-  try {
-    await api("/api/me/password", "PUT", {
-      current: $("current-password").value,
-      new: $("new-password").value,
-    });
-    hasPassword = true;
-    openAccount();
-    accountMessage("Password changed.");
-  } catch (error) {
-    accountMessage(error.message, true);
-  }
-};
-
-$("delete-form").onsubmit = async (event) => {
-  event.preventDefault();
-  if (!$("delete-confirm").value) return;
-  try {
-    await api("/api/me/delete", "POST", { confirm: $("delete-confirm").value });
-    history.replaceState(null, "", location.pathname);
-    showAuth();
-  } catch (error) {
-    accountMessage(error.message, true);
-  }
-};
-
 // ---------- Start ----------
 
 // The server sends a short code back after a Google login that did not work.
@@ -1390,7 +1365,9 @@ const GOOGLE_ERRORS = {
   failed: "Google login failed. Try again.",
   exists: "This email already has an account. Log in with your password, then choose Connect Google.",
   taken: "That Google account is already connected to another account.",
+  code: "Enter the code from your authenticator app to finish logging in.",
 };
+const startAddress = location.href;
 const googleError = GOOGLE_ERRORS[new URLSearchParams(location.search).get("google")];
 if (googleError) history.replaceState(null, "", location.pathname);
 
@@ -1404,4 +1381,8 @@ api("/api/me")
   .catch(() => {
     showAuth();
     if (googleError) showError("auth-error", googleError);
+    if (new URL(startAddress).searchParams.get("google") === "code") {
+      googleStep = true;
+      needCode({ need_code: true });
+    }
   });

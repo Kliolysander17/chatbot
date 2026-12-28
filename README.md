@@ -20,7 +20,8 @@ Save images in docs/screenshots/, then move these lines outside the comment:
 **Accounts**
 - Log in with email, username, or Google
 - Passwords are hashed with bcrypt, and each user sees only their own data
-- Change your password or delete your account
+- Forgot password by email code, and optional two-step verification
+- See logged-in devices and log them out
 - Logins pause for 15 minutes after repeated wrong passwords
 
 **Chats**
@@ -37,6 +38,10 @@ Save images in docs/screenshots/, then move these lines outside the comment:
 - Copy, rate, read aloud, and share
 - Copy button on code blocks
 - Ratings adjust later answers for that user (the model itself is not trained)
+
+**Settings**
+- Profile, security, appearance, answer style, chat behaviour, read-aloud voice
+- Export chats, delete all chats, delete old chats automatically, delete the account
 
 **Interface**
 - Light and dark mode
@@ -65,6 +70,8 @@ Fill in `.env`:
 | `GEMINI_MODEL` | Yes | A Gemini model name |
 | `GOOGLE_CLIENT_ID` | No | For Google login |
 | `GOOGLE_CLIENT_SECRET` | No | For Google login |
+| `SMTP_HOST`, `SMTP_PORT`, `SMTP_USER`, `SMTP_PASSWORD` | No | To send codes by email |
+| `GITHUB_URL` | No | Shown under Settings > Help |
 
 Start the app, then open http://localhost:8000:
 
@@ -73,6 +80,17 @@ python -m uvicorn backend.app:app
 ```
 
 The chatbot's behaviour can be changed in `system_prompt.txt`.
+
+## Email codes (optional)
+
+Password reset and email verification use 6-digit codes. Without SMTP settings the code is **printed in the terminal** that runs the server, which is enough for local testing. To send real email with Gmail, turn on 2-Step Verification for your Google account, create an [App password](https://myaccount.google.com/apppasswords), and set:
+
+```
+SMTP_HOST=smtp.gmail.com
+SMTP_PORT=587
+SMTP_USER=you@gmail.com
+SMTP_PASSWORD=your_app_password
+```
 
 ## Google login (optional)
 
@@ -105,7 +123,7 @@ tests/       automated tests
 ## Limitations
 
 - Built for local use. A public deployment needs HTTPS (with secure cookies) and persistent storage. The login limit is kept in memory and assumes no proxy in front.
-- No password reset, and email addresses are not verified.
+- Email verification is optional and does not block any feature.
 - Long chats and attached files are sent again with each question, which uses more quota.
 - Each new chat uses one extra request to write its title.
 - On the Gemini free tier, Google may use prompts and replies to improve its products.

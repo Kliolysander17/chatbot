@@ -123,20 +123,20 @@ def google_log_in(db: Database, sub: str, email: str, link_to: int | None = None
     return {"id": user_id, "username": username}
 
 
-def _hash_token(token: str) -> str:
+def hash_token(token: str) -> str:
     return hashlib.sha256(token.encode()).hexdigest()
 
 
-def start_session(db: Database, user_id: int) -> str:
+def start_session(db: Database, user_id: int, user_agent: str = "") -> str:
     """Return a random login token. Only its hash is stored."""
     token = secrets.token_urlsafe(32)
-    db.add_session(_hash_token(token), user_id, int(time.time()) + SESSION_SECONDS)
+    db.add_session(hash_token(token), user_id, int(time.time()) + SESSION_SECONDS, user_agent[:300])
     return token
 
 
 def session_user(db: Database, token: str) -> dict | None:
-    return db.get_session_user(_hash_token(token), int(time.time()))
+    return db.get_session_user(hash_token(token), int(time.time()))
 
 
 def end_session(db: Database, token: str) -> None:
-    db.delete_session(_hash_token(token))
+    db.delete_session(hash_token(token))

@@ -90,3 +90,12 @@ def test_id_token_claims_are_checked():
                     {"iss": "https://evil.example"}):
         with pytest.raises(google_auth.GoogleError):
             google_auth.read_identity(token(**changes), "client-id", "n")
+
+
+def test_google_only_account_is_deleted_by_typing_the_username(server, monkeypatch):  # noqa: F811
+    google_as(monkeypatch, "7", "noor@gmail.com")
+    client = TestClient(server)
+    finish(client)
+    assert client.post("/api/me/delete", json={"confirm": "wrong"}).status_code == 400
+    assert client.post("/api/me/delete", json={"confirm": "noor"}).status_code == 200
+    assert client.get("/api/me").status_code == 401

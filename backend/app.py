@@ -2,6 +2,7 @@
 
 import json
 import logging
+import os
 import secrets
 import sqlite3
 import time
@@ -18,6 +19,7 @@ from pydantic import BaseModel, Field
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from backend import auth, google_auth
+from backend.account import account_routes, load_settings, second_step_ok
 from backend.config import ROOT_DIR, Config, ConfigError, load_config, load_google_keys
 from backend.database import Database
 from backend.files import (
@@ -27,13 +29,15 @@ from backend.files import (
     read_files,
 )
 from backend.gemini_client import MAX_TITLE_LENGTH, ChatError, make_title, stream_reply
-from backend.preferences import feedback_guidance
+from backend.preferences import feedback_guidance, personal_guidance
 from backend.ratelimit import Attempts
 
 logger = logging.getLogger(__name__)
 
 COOKIE_NAME = "session"
 STATE_COOKIE = "google_state"
+SECOND_STEP_COOKIE = "google_step"
+VERSION = "1.0.0"
 STATE_SECONDS = 600
 SECURITY_HEADERS = {
     "Content-Security-Policy": (
@@ -51,10 +55,7 @@ class Credentials(BaseModel):
     username: str = Field(max_length=254)  # an email is also accepted when logging in
     password: str = Field(max_length=200)
     email: str = Field(default="", max_length=254)
-
-
-class Email(BaseModel):
-    email: str = Field(max_length=254)
+    code: str = Field(default="", max_length=40)  # two-step verification
 
 
 class ChatIds(BaseModel):
@@ -91,17 +92,12 @@ class ChatMessage(BaseModel):
     request_id: str = Field(default="", max_length=64)  # used by the Stop button
 
 
+class SecondStep(BaseModel):
+    code: str = Field(max_length=40)
+
+
 class Stop(BaseModel):
     request_id: str = Field(min_length=1, max_length=64)
-
-
-class NewPassword(BaseModel):
-    current: str = Field(default="", max_length=200)
-    new: str = Field(max_length=200)
-
-
-class Confirmation(BaseModel):
-    confirm: str = Field(max_length=200)  # the password, or the username without one
 
 
 def create_app(db: Database | None = None) -> FastAPI:
@@ -110,6 +106,7 @@ def create_app(db: Database | None = None) -> FastAPI:
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
     google_logins: dict[str, dict] = {}  # Google logins in progress, by state
     attempts = Attempts()
+    google_steps: dict[str, dict] = {}  # Google logins waiting for a code
     stopped: set[tuple[int, str]] = set()  # replies the user asked to stop
     too_many = "Too many failed attempts. Try again in 15 minutes."
 
@@ -146,10 +143,10 @@ def create_app(db: Database | None = None) -> FastAPI:
             raise HTTPException(401, "Please log in.")
         return user
 
-    def sign_in(response: Response, user: dict) -> dict:
+    def sign_in(response: Response, user: dict, user_agent: str = "") -> dict:
         response.set_cookie(
             COOKIE_NAME,
-            auth.start_session(db, user["id"]),
+            auth.start_session(db, user["id"], user_agent),
             max_age=auth.SESSION_SECONDS,
             httponly=True,  # JavaScript cannot read it
             samesite="strict",
@@ -157,14 +154,14 @@ def create_app(db: Database | None = None) -> FastAPI:
         return user
 
     @app.post("/api/register")
-    def register(body: Credentials, response: Response):
+    def register(body: Credentials, request: Request, response: Response):
         if not body.email.strip():
             raise HTTPException(400, "Enter your email address.")
         try:
             user = auth.register(db, body.username, body.password, body.email)
         except auth.AuthError as error:
             raise HTTPException(400, str(error)) from error
-        return sign_in(response, user)
+        return sign_in(response, user, request.headers.get("user-agent", ""))
 
     @app.post("/api/login")
     def log_in(body: Credentials, request: Request, response: Response):
@@ -178,39 +175,37 @@ def create_app(db: Database | None = None) -> FastAPI:
             attempts.fail(account)
             attempts.fail(f"ip:{address}")
             raise HTTPException(400, str(error)) from error
+        if db.get_two_factor(user["id"])["enabled"]:
+            if not body.code.strip():
+                return {"need_code": True}
+            check_code(user["id"], body.code)
         attempts.clear(account)
-        return sign_in(response, user)
+        return sign_in(response, user, request.headers.get("user-agent", ""))
 
-    def check_password(user_id: int, password: str) -> None:
-        key = f"password:{user_id}"
+    def check_code(user_id: int, code: str) -> None:
+        key = f"2fa:{user_id}"
         if attempts.blocked(key, 5):
             raise HTTPException(429, too_many)
-        if not auth.password_matches(db, user_id, password):
+        if not second_step_ok(db, user_id, code):
             attempts.fail(key)
-            raise HTTPException(400, "Wrong password.")
+            raise HTTPException(400, "That code is not right.")
         attempts.clear(key)
 
-    @app.put("/api/me/password")
-    def change_password(body: NewPassword, response: Response, user: dict = Depends(current_user)):
-        if auth.has_password(db, user["id"]):
-            check_password(user["id"], body.current)
-        try:
-            password_hash = auth.hash_password(body.new)
-        except auth.AuthError as error:
-            raise HTTPException(400, str(error)) from error
-        db.set_password_hash(user["id"], password_hash)
-        sign_in(response, user)  # other devices are logged out, this one stays
-        return {"ok": True}
+    @app.post("/api/auth/google/code")
+    def google_second_step(body: SecondStep, request: Request, response: Response):
+        ticket = request.cookies.get(SECOND_STEP_COOKIE, "")
+        waiting = google_steps.get(ticket)
+        if waiting is None or waiting["expires"] < time.time():
+            raise HTTPException(400, "That took too long. Click Continue with Google again.")
+        check_code(waiting["user"]["id"], body.code)
+        google_steps.pop(ticket, None)
+        response.delete_cookie(SECOND_STEP_COOKIE)
+        return sign_in(response, waiting["user"], request.headers.get("user-agent", ""))
 
-    @app.post("/api/me/delete")
-    def delete_account(body: Confirmation, response: Response, user: dict = Depends(current_user)):
-        if auth.has_password(db, user["id"]):
-            check_password(user["id"], body.confirm)
-        elif body.confirm != user["username"]:
-            raise HTTPException(400, "Type your username exactly to confirm.")
-        db.delete_user(user["id"])
-        response.delete_cookie(COOKIE_NAME)
-        return {"ok": True}
+    @app.get("/api/about")
+    def about():
+        url = os.getenv("GITHUB_URL", "").strip().rstrip("/")
+        return {"version": VERSION, "github": url if url.startswith("https://") else ""}
 
     @app.get("/api/auth/google/start")
     def google_start(request: Request):
@@ -268,8 +263,16 @@ def create_app(db: Database | None = None) -> FastAPI:
             return back("failed")
         except auth.AuthError as problem:
             return back(str(problem))
+        if login["link_to"] is None and db.get_two_factor(user["id"])["enabled"]:
+            ticket = secrets.token_urlsafe(32)
+            google_steps[ticket] = {"user": user, "expires": time.time() + STATE_SECONDS}
+            response = back("code")
+            response.set_cookie(
+                SECOND_STEP_COOKIE, ticket, max_age=STATE_SECONDS, httponly=True, samesite="strict"
+            )
+            return response
         response = back()
-        sign_in(response, user)
+        sign_in(response, user, request.headers.get("user-agent", ""))
         return response
 
     @app.post("/api/logout")
@@ -280,30 +283,15 @@ def create_app(db: Database | None = None) -> FastAPI:
         response.delete_cookie(COOKIE_NAME)
         return {"ok": True}
 
-    @app.get("/api/me")
-    def me(user: dict = Depends(current_user)):
-        return user | {
-            "email": db.get_email(user["id"]),
-            "google": db.has_google(user["id"]),
-            "has_password": auth.has_password(db, user["id"]),
-        }
-
-    @app.put("/api/me/email")
-    def add_email(body: Email, user: dict = Depends(current_user)):
-        try:
-            email = auth.clean_email(body.email)
-        except auth.AuthError as error:
-            raise HTTPException(400, str(error)) from error
-        if not db.add_email(user["id"], email):
-            raise HTTPException(400, "That email cannot be used.")
-        return {"ok": True}
-
     @app.post("/api/conversations/delete")
     def delete_many(body: ChatIds, user: dict = Depends(current_user)):
         return {"deleted": db.delete_conversations(user["id"], body.ids)}
 
     @app.get("/api/conversations")
     def conversations(user: dict = Depends(current_user)):
+        days = load_settings(db, user["id"]).delete_after_days
+        if days:
+            db.delete_older_than(user["id"], int(time.time()) - days * 86400)
         return db.list_conversations(user["id"])
 
     @app.get("/api/search")
@@ -475,6 +463,10 @@ def create_app(db: Database | None = None) -> FastAPI:
             shared = db.get_project_files(user["id"], project_id)
             config = replace(config, project_files=tuple(shared))
 
+        settings = load_settings(db, user["id"])
+        personal = personal_guidance(settings)
+        if personal:
+            config = replace(config, system_prompt=f"{config.system_prompt}\n\n{personal}")
         guidance = feedback_guidance(db, user["id"])
         if guidance:
             config = replace(config, system_prompt=f"{config.system_prompt}\n\n{guidance}")
@@ -490,10 +482,11 @@ def create_app(db: Database | None = None) -> FastAPI:
 
         events = _reply_events(
             db, config, user["id"], body.conversation_id, project_id, history,
-            body.replace_from, should_stop,
+            body.replace_from, should_stop, settings.auto_title,
         )
         return StreamingResponse(events, media_type="application/x-ndjson")
 
+    app.include_router(account_routes(db, attempts, current_user, sign_in, COOKIE_NAME))
     app.mount("/", StaticFiles(directory=ROOT_DIR / "frontend", html=True), name="frontend")
     return app
 
@@ -518,6 +511,7 @@ def _reply_events(
     history: list[dict],
     replace_from: int | None,
     should_stop: Callable[[], bool],
+    auto_title: bool,
 ) -> Iterator[str]:
     """Yield one JSON object per line: chunk, then done or error."""
 
@@ -546,7 +540,9 @@ def _reply_events(
     try:
         if conversation_id is None:
             existing = [chat["title"] for chat in db.list_conversations(user_id)]
-            title = _unique_title(make_title(config, question, answer), existing)
+            short = " ".join(question.split())[:MAX_TITLE_LENGTH]
+            title = make_title(config, question, answer) if auto_title else short
+            title = _unique_title(title, existing)
             conversation_id = db.create_conversation(user_id, title, project_id)
         message_id = db.add_exchange(
             user_id, conversation_id, question, answer, files, web, replace_from
