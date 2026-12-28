@@ -461,7 +461,7 @@ function initSettings() {
     } else if (command && key === ",") {
       event.preventDefault();
       openSettings();
-    } else if (key === "escape" && busy) {
+    } else if (key === "escape" && viewingReply()) {
       stopReply();
     }
   });

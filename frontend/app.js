@@ -12,7 +12,7 @@ let projects = [];
 let quote = ""; // selected answer text the next question is about
 let pending = []; // files chosen but not sent yet: {name, size, data}
 let busy = false;
-let current = null; // the reply being written: {id, controller, started}
+let current = null; // the reply being written, kept while other chats are open
 let username = "";
 
 // ---------- Address bar: reloading stays on the same page ----------
@@ -117,6 +117,12 @@ function setMode(next) {
 }
 
 function showAuth() {
+  if (current) {
+    current.dropped = true;
+    current.controller.abort();
+    current = null;
+    busy = false;
+  }
   $("manage-dialog").close();
   $("settings-dialog").close();
   $("code-field").hidden = true;
@@ -204,7 +210,7 @@ async function loadSidebar() {
   [chats, projects] = await Promise.all(
     ["/api/conversations", "/api/projects"].map(async (path) => (await api(path)).json()),
   );
-  $("chat-list").replaceChildren(...chats.map(chatRow));
+  renderChats();
   if ($("search").value.trim()) await runSearch();
   $("project-list").replaceChildren(...projects.map(projectRow));
   refreshPage();
@@ -235,6 +241,42 @@ function sidebarRow(label, onOpen, menuItems) {
   return row;
 }
 
+function isSaved(job, messages) {
+  if (job.replaceId) return !messages.some((item) => item.id === job.replaceId);
+  return messages.filter((item) => item.role === "user").length > job.before;
+}
+
+// A new chat is saved only when its first answer is done. This row leads back to it.
+function pendingRow(job) {
+  const row = document.createElement("li");
+  row.className = "chat-row pending";
+  const title = document.createElement("button");
+  title.type = "button";
+  title.className = "chat-title";
+  title.textContent = job.label;
+  title.onclick = () => {
+    view += 1;
+    stopReading();
+    currentId = null;
+    projectId = job.projectId;
+    showError("chat-error", "");
+    $("messages").replaceChildren(...job.nodes);
+    if (mobile.matches) $("app").classList.add("collapsed");
+    setRoute();
+    refreshPage();
+    markActive();
+    scrollToBottom();
+  };
+  row.append(title);
+  return row;
+}
+
+function renderChats() {
+  const rows = chats.map(chatRow);
+  if (current && current.chatId === null) rows.unshift(pendingRow(current));
+  $("chat-list").replaceChildren(...rows);
+}
+
 function chatRow(chat) {
   const row = sidebarRow(chat.title, () => openChat(chat.id), (anchor) => {
     const items = [
@@ -262,7 +304,10 @@ function projectRow(project) {
 
 function markActive() {
   for (const row of $("chat-list").children) {
-    row.classList.toggle("active", Number(row.dataset.id) === currentId);
+    const active = row.classList.contains("pending")
+      ? viewingReply()
+      : Number(row.dataset.id) === currentId;
+    row.classList.toggle("active", active);
   }
   for (const row of $("project-list").children) {
     row.classList.toggle("active", currentId === null && Number(row.dataset.id) === projectId);
@@ -360,6 +405,7 @@ async function deleteChat(chat) {
 
 // Shows the right header for what is on screen: welcome, project page, or chat.
 function refreshPage() {
+  updateSendButton();
   const project = projects.find((item) => item.id === projectId);
   const empty = $("messages").childElementCount === 0;
   $("welcome").hidden = !empty || Boolean(project);
@@ -909,12 +955,16 @@ async function openChat(id) {
     $("messages").replaceChildren();
     setQuote("");
     setRoute();
-    for (const message of messages) {
+    // An answer still being written is not saved yet, so add it back by hand.
+    const live = current?.chatId === id && !isSaved(current, messages) ? current : null;
+    const cut = live?.replaceId ? messages.findIndex((item) => item.id === live.replaceId) : -1;
+    for (const message of cut < 0 ? messages : messages.slice(0, cut)) {
       if (message.files.length) $("messages").append(fileList(message.files));
       const element = addMessage(message.role, message.content);
       if (message.role === "assistant") addActions(element, message);
       else addEdit(element, message.id);
     }
+    if (live) $("messages").append(...live.nodes);
     refreshPage();
     markActive();
     scrollToBottom();
@@ -936,12 +986,23 @@ async function readEvents(response, onEvent) {
   }
 }
 
+// True when the answer being written is on screen.
+function viewingReply() {
+  return Boolean(current?.nodes.at(-1).isConnected);
+}
+
+function updateSendButton() {
+  const stop = viewingReply();
+  if ($("send").classList.contains("stop") === stop) return;
+  $("send").classList.toggle("stop", stop);
+  $("send").setAttribute("aria-label", stop ? "Stop" : "Send");
+  setIcon($("send"), stop ? "stop" : "send");
+}
+
 function setBusy(value) {
   busy = value;
-  $("send").classList.toggle("stop", value);
-  $("send").setAttribute("aria-label", value ? "Stop" : "Send");
-  setIcon($("send"), value ? "stop" : "send");
   $("messages").classList.toggle("busy", value);
+  updateSendButton();
 }
 
 async function stopReply() {
@@ -974,7 +1035,6 @@ async function send({ replaceFrom = null, text = null } = {}) {
   setBusy(true);
   showError("chat-error", "");
   stopReading();
-  const thisView = view;
   const quoted = fromBox ? quote : "";
   const message = quoted ? `> ${quoted}\n\n${typed}` : typed;
   const files = fromBox ? pending : [];
@@ -1001,10 +1061,25 @@ async function send({ replaceFrom = null, text = null } = {}) {
   const question = addMessage("user", message || "Please look at the attached file.");
   const answer = addMessage("assistant", "Thinking...");
   answer.classList.add("waiting");
+  const label = (typed || "New chat").replace(/\s+/g, " ").slice(0, 60);
+  const job = {
+    id: crypto.randomUUID(),
+    controller: new AbortController(),
+    started: false,
+    chatId: currentId,
+    projectId,
+    label,
+    nodes: [attached, question, answer],
+    replaceId: fromBox ? null : Number(replaceFrom.dataset.id),
+    before: $("messages").querySelectorAll(".question").length - 1,
+  };
+  current = job;
+  updateSendButton();
+  if (job.chatId === null) renderChats();
+  markActive();
   refreshPage();
   scrollToBottom();
 
-  current = { id: crypto.randomUUID(), controller: new AbortController(), started: false };
   let reply = "";
   let done = null;
   try {
@@ -1014,23 +1089,25 @@ async function send({ replaceFrom = null, text = null } = {}) {
       project_id: projectId,
       files,
       web_search: searching(),
-      replace_from: fromBox ? null : Number(replaceFrom.dataset.id),
-      request_id: current.id,
-    }, current.controller.signal);
+      replace_from: job.replaceId,
+      request_id: job.id,
+    }, job.controller.signal);
     await readEvents(response, (event) => {
       if (event.type === "error") throw new Error(event.message);
       if (event.type === "done") done = event;
       if (event.type === "chunk") {
-        const follow = nearBottom();
+        const follow = answer.isConnected && nearBottom();
         reply += event.text;
-        current.started = true;
+        job.started = true;
         answer.classList.remove("waiting");
         renderAnswer(answer, reply);
         if (follow && settings.auto_scroll) scrollToBottom();
       }
     });
     if (!done) throw new Error("The connection was cut off. Try again.");
-    if (thisView === view) {
+    if (job.dropped) return; // logged out meanwhile
+    current = null;
+    if (answer.isConnected) {
       const follow = nearBottom();
       currentId = done.conversation_id;
       setRoute();
@@ -1047,21 +1124,27 @@ async function send({ replaceFrom = null, text = null } = {}) {
     }
     await loadSidebar();
   } catch (error) {
-    if (thisView === view) {
-      // Nothing was saved, so put everything back as it was.
-      attached.remove();
-      question.remove();
-      answer.remove();
-      $("messages").append(...removed);
-      if (fromBox) {
-        pending = files;
-        setQuote(quoted);
-        showPending();
-        $("prompt").value = typed;
-        resizePrompt();
-      }
-      refreshPage();
-      if (error.name !== "AbortError") showError("chat-error", error.message);
+    if (job.dropped) return;
+    current = null;
+    const visible = answer.isConnected;
+    // Nothing was saved, so put everything back as it was.
+    attached.remove();
+    question.remove();
+    answer.remove();
+    if (visible) $("messages").append(...removed);
+    if (fromBox && (visible || (!$("prompt").value && !pending.length))) {
+      pending = files;
+      setQuote(quoted);
+      showPending();
+      $("prompt").value = typed;
+      resizePrompt();
+    }
+    renderChats();
+    refreshPage();
+    markActive();
+    if (error.name !== "AbortError") {
+      const where = visible ? "" : "Your question in another chat was not answered. ";
+      showError("chat-error", where + error.message);
     }
   } finally {
     current = null;
@@ -1085,7 +1168,8 @@ function resizePrompt() {
 
 $("composer").onsubmit = (event) => {
   event.preventDefault();
-  if (busy) stopReply();
+  if (viewingReply()) stopReply();
+  else if (busy) showError("chat-error", "Stod is still answering in another chat. Wait for it to finish.");
   else send();
 };
 $("prompt").oninput = resizePrompt;
@@ -1094,7 +1178,7 @@ $("prompt").onkeydown = (event) => {
   const sends = settings.enter_sends ? !event.shiftKey : event.ctrlKey || event.metaKey;
   if (event.key === "Enter" && sends && !event.isComposing) {
     event.preventDefault();
-    send();
+    if (!viewingReply()) $("composer").requestSubmit(); // Enter never stops an answer
   }
 };
 
@@ -1352,7 +1436,7 @@ for (const button of $("examples").children) {
   button.onclick = () => {
     $("prompt").value = button.textContent;
     resizePrompt();
-    $("prompt").focus();
+    $("composer").requestSubmit(); // send right away
   };
 }
 
