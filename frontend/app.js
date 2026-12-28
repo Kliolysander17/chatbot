@@ -69,6 +69,54 @@ function greet() {
   recentGreetings.push(chosen);
   if (recentGreetings.length > 8) recentGreetings.shift();
   $("greeting").textContent = chosen;
+  showExamples();
+}
+
+// Three boxes, each from a different topic, never the ones shown last time.
+const EXAMPLES = [
+  [
+    "Explain a hard topic in simple words",
+    "How does the internet actually work?",
+    "Why is the sky blue?",
+    "Teach me one science fact with an example",
+    "What is inflation, in everyday terms?",
+    "How do vaccines protect us?",
+  ],
+  [
+    "Help me plan my study week",
+    "Make a simple morning routine",
+    "Help me break a big task into small steps",
+    "How do I stay focused while studying?",
+    "Plan a cheap weekend with friends",
+    "Help me prepare for a presentation",
+  ],
+  [
+    "Check the grammar in my writing",
+    "Help me write a polite email to a teacher",
+    "Make my paragraph shorter and clearer",
+    "Give me ideas for a short story",
+    "Help me write a self-introduction",
+    "Suggest a title for my essay",
+  ],
+  [
+    "Explain what a Python function is",
+    "Quiz me with five general knowledge questions",
+    "Practice an English conversation with me",
+    "Give me a project idea for beginner coders",
+    "Suggest an easy dinner recipe",
+    "Recommend a new hobby to try",
+  ],
+];
+
+let shownExamples = [];
+
+function showExamples() {
+  const pick = (list) => list[Math.floor(Math.random() * list.length)];
+  const topics = [...EXAMPLES].sort(() => Math.random() - 0.5).slice(0, 3);
+  shownExamples = topics.map((list) => pick(list.filter((text) => !shownExamples.includes(text))));
+  [...$("examples").children].forEach((button, index) => {
+    button.textContent = shownExamples[index];
+  });
 }
 
 // ---------- Server requests ----------

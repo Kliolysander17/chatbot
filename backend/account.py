@@ -180,7 +180,7 @@ def account_routes(db: Database, attempts: Attempts, current_user: Callable,
     # ---- password and email ----
 
     @router.put("/api/me/password")
-    def change_password(body: NewPassword, response: Response, user: dict = Depends(current_user)):
+    def change_password(body: NewPassword, request: Request, response: Response, user: dict = Depends(current_user)):
         try:
             password_hash = auth.hash_password(body.new)  # before a code is used up
         except auth.AuthError as error:
@@ -188,7 +188,7 @@ def account_routes(db: Database, attempts: Attempts, current_user: Callable,
         if auth.has_password(db, user["id"]) or body.current:
             password_or_code(user["id"], body.current)
         db.set_password_hash(user["id"], password_hash)
-        sign_in(response, user)  # other devices are logged out, this one stays
+        sign_in(request, response, user)  # other devices are logged out, this one stays
         return {"ok": True}
 
     @router.put("/api/me/email")

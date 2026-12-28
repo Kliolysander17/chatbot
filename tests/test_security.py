@@ -39,3 +39,11 @@ def test_delete_account_needs_the_password_and_removes_data(server):  # noqa: F8
     assert alice.get("/api/me").status_code == 401
     assert log_in(server, "password123").status_code == 400
     assert len(bob.get("/api/conversations").json()) == 1
+
+
+def test_hosted_domain_is_allowed(monkeypatch):
+    monkeypatch.setenv("RENDER_EXTERNAL_HOSTNAME", "demo.onrender.com")
+    from backend.app import allowed_hosts
+
+    assert "demo.onrender.com" in allowed_hosts()
+    assert "evil.example" not in allowed_hosts()

@@ -100,6 +100,17 @@ class Stop(BaseModel):
     request_id: str = Field(min_length=1, max_length=64)
 
 
+def allowed_hosts() -> list[str]:
+    """Local addresses, plus the domain of the host (Render sets its own)."""
+    extra = f'{os.getenv("ALLOWED_HOSTS", "")},{os.getenv("RENDER_EXTERNAL_HOSTNAME", "")}'
+    local = ["localhost", "127.0.0.1", "testserver"]
+    return local + [host.strip() for host in extra.split(",") if host.strip()]
+
+
+def is_https(request: Request) -> bool:
+    return request.url.scheme == "https"
+
+
 def create_app(db: Database | None = None) -> FastAPI:
     """Build the app. Tests pass their own temporary database."""
     db = db or Database(ROOT_DIR / "data" / "chatbot.db")
@@ -122,10 +133,7 @@ def create_app(db: Database | None = None) -> FastAPI:
             response.headers.setdefault(name, value)
         return response
 
-    # Only answer to local addresses. Add your domain here before deploying.
-    app.add_middleware(
-        TrustedHostMiddleware, allowed_hosts=["localhost", "127.0.0.1", "testserver"]
-    )
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=allowed_hosts())
 
     @app.exception_handler(RequestValidationError)
     async def invalid_request(request: Request, error: RequestValidationError):
@@ -143,12 +151,13 @@ def create_app(db: Database | None = None) -> FastAPI:
             raise HTTPException(401, "Please log in.")
         return user
 
-    def sign_in(response: Response, user: dict, user_agent: str = "") -> dict:
+    def sign_in(request: Request, response: Response, user: dict) -> dict:
         response.set_cookie(
             COOKIE_NAME,
-            auth.start_session(db, user["id"], user_agent),
+            auth.start_session(db, user["id"], request.headers.get("user-agent", "")),
             max_age=auth.SESSION_SECONDS,
             httponly=True,  # JavaScript cannot read it
+            secure=is_https(request),
             samesite="strict",
         )
         return user
@@ -161,26 +170,30 @@ def create_app(db: Database | None = None) -> FastAPI:
             user = auth.register(db, body.username, body.password, body.email)
         except auth.AuthError as error:
             raise HTTPException(400, str(error)) from error
-        return sign_in(response, user, request.headers.get("user-agent", ""))
+        return sign_in(request, response, user)
 
     @app.post("/api/login")
     def log_in(body: Credentials, request: Request, response: Response):
         address = request.client.host if request.client else "unknown"
         account = f"login:{address}:{body.username.strip().lower()}"
-        if attempts.blocked(account, 5) or attempts.blocked(f"ip:{address}", 20):
+        # Behind a proxy the address can be faked, so also limit each username.
+        name = f"name:{body.username.strip().lower()}"
+        if (attempts.blocked(account, 5) or attempts.blocked(f"ip:{address}", 20)
+                or attempts.blocked(name, 30)):
             raise HTTPException(429, too_many)
         try:
             user = auth.log_in(db, body.username, body.password)
         except auth.AuthError as error:
             attempts.fail(account)
             attempts.fail(f"ip:{address}")
+            attempts.fail(name)
             raise HTTPException(400, str(error)) from error
         if db.get_two_factor(user["id"])["enabled"]:
             if not body.code.strip():
                 return {"need_code": True}
             check_code(user["id"], body.code)
         attempts.clear(account)
-        return sign_in(response, user, request.headers.get("user-agent", ""))
+        return sign_in(request, response, user)
 
     def check_code(user_id: int, code: str) -> None:
         key = f"2fa:{user_id}"
@@ -200,7 +213,7 @@ def create_app(db: Database | None = None) -> FastAPI:
         check_code(waiting["user"]["id"], body.code)
         google_steps.pop(ticket, None)
         response.delete_cookie(SECOND_STEP_COOKIE)
-        return sign_in(response, waiting["user"], request.headers.get("user-agent", ""))
+        return sign_in(request, response, waiting["user"])
 
     @app.get("/api/about")
     def about():
@@ -232,7 +245,8 @@ def create_app(db: Database | None = None) -> FastAPI:
         response = RedirectResponse(url, status_code=303)
         # Lax, so the browser still sends it when Google redirects back here.
         response.set_cookie(
-            STATE_COOKIE, state, max_age=STATE_SECONDS, httponly=True, samesite="lax"
+            STATE_COOKIE, state, max_age=STATE_SECONDS, httponly=True, samesite="lax",
+            secure=is_https(request),
         )
         return response
 
@@ -268,11 +282,12 @@ def create_app(db: Database | None = None) -> FastAPI:
             google_steps[ticket] = {"user": user, "expires": time.time() + STATE_SECONDS}
             response = back("code")
             response.set_cookie(
-                SECOND_STEP_COOKIE, ticket, max_age=STATE_SECONDS, httponly=True, samesite="strict"
+                SECOND_STEP_COOKIE, ticket, max_age=STATE_SECONDS, httponly=True,
+                samesite="strict", secure=is_https(request),
             )
             return response
         response = back()
-        sign_in(response, user, request.headers.get("user-agent", ""))
+        sign_in(request, response, user)
         return response
 
     @app.post("/api/logout")

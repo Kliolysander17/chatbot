@@ -104,6 +104,20 @@ The button icon (`frontend/google-g.svg`) comes from Google's [sign-in branding 
 
 To connect Google to an existing account, log in first, then choose **Connect Google** in the account menu.
 
+## Deploy (Render, free plan)
+1. Push the project to GitHub.
+2. In Render choose **New > Web Service** and connect the repository.
+3. Set:
+   - Build command: `pip install -r requirements.txt`
+   - Start command: `uvicorn backend.app:app --host 0.0.0.0 --port $PORT --proxy-headers --forwarded-allow-ips="*"`
+   - Instance type: Free
+4. Add the environment variables `GEMINI_API_KEY` and `GEMINI_MODEL`.
+5. For Google login, also add `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`, and register
+   `https://<your-app>.onrender.com/api/auth/google/callback` as a redirect URI in Google Cloud.
+
+The free plan is for demos: accounts, chats and uploads are erased when the service
+restarts, sleeps or redeploys, and it cannot send email.
+
 ## Tests
 
 ```bash
