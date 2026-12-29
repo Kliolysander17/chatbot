@@ -410,6 +410,11 @@ small { color: var(--muted); font-size: 0.8125rem; font-weight: 400; }
 .settings-panels input[type="checkbox"] { width: 22px; height: 22px; accent-color: var(--primary); }
 .settings-panels input[type="range"] { border: 0; accent-color: var(--primary); }
 .settings-panels .stack { margin-top: 8px; }
+.settings-panels .button.soft { justify-self: start; border: 0; background: var(--card); color: var(--ink); }
+.settings-panels .button.soft:hover { background: var(--strong); }
+.verify { display: grid; justify-items: start; gap: 12px; margin-top: 16px; }
+.verify-row { display: flex; gap: 8px; }
+.verify-row input { width: 160px; }
 .settings-panels a.button { text-decoration: none; }
 .inline { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
 .inline > input { width: 140px; }

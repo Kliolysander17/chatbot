@@ -98,12 +98,11 @@ function showAccount() {
   for (const element of document.querySelectorAll(".needs-confirm")) {
     element.hidden = !account.email && !account.has_password;
   }
-  $("google-status").textContent = !account.google
-    ? "Not connected."
-    : account.has_password ? "Connected." : "Connected. Set a password before disconnecting.";
+  // The button says what it does; a note appears only when it cannot be used.
+  $("google-status").textContent = "Set a password before disconnecting.";
+  $("google-status").hidden = !account.google || account.has_password;
   $("google-button").textContent = account.google ? "Disconnect Google" : "Connect Google";
   $("google-button").disabled = account.google && !account.has_password;
-  $("totp-status").textContent = account.two_factor ? "On." : "Off.";
   $("totp-button").textContent = account.two_factor ? "Turn off" : "Set up";
   $("confirm-label").textContent = account.has_password
     ? (account.email ? "Password or emailed code" : "Password") : `Type "${account.username}" to confirm`;

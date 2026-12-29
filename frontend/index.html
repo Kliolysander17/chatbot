@@ -212,11 +212,11 @@
   <h3>Password</h3>
   <form id="password-form" class="stack">
     <label id="current-field">Current password or emailed code <input id="current-password" type="password" autocomplete="current-password" maxlength="100"></label>
+    <button type="button" id="send-code" class="button soft">Email me a code</button>
     <label>New password <input id="new-password" type="password" autocomplete="new-password" maxlength="100"></label>
     <small>At least 8 characters. Other devices will be logged out.</small>
     <button class="button primary" id="password-button">Change password</button>
   </form>
-  <button type="button" id="send-code" class="chip-button">Email me a code</button>
   <h3>Email</h3>
   <p id="email-status"></p>
   <form id="email-form" class="stack">
@@ -224,12 +224,14 @@
     <label class="needs-confirm">Password or emailed code <input type="password" id="email-confirm" maxlength="200"></label>
     <button class="button secondary">Save email</button>
   </form>
-  <div id="verify-box" class="inline"><button type="button" id="verify-send" class="button secondary">Send verification code</button><input id="verify-code" inputmode="numeric" maxlength="6" placeholder="6-digit code" aria-label="Verification code"><button type="button" id="verify-check" class="button secondary">Verify</button></div>
+  <div id="verify-box" class="verify">
+    <button type="button" id="verify-send" class="button soft">Send verification code</button>
+    <div class="verify-row"><input id="verify-code" inputmode="numeric" maxlength="6" placeholder="6-digit code" aria-label="Verification code"><button type="button" id="verify-check" class="button secondary">Verify</button></div>
+  </div>
   <h3>Google</h3>
   <p id="google-status"></p>
   <button type="button" id="google-button" class="button secondary"></button>
   <h3>Two-step verification</h3>
-  <p id="totp-status"></p>
   <button type="button" id="totp-button" class="button secondary"></button>
   <div id="totp-setup" class="stack" hidden>
     <p>Scan this with an authenticator app, or type the key into it.</p>
