@@ -109,6 +109,7 @@ function showAccount() {
     ? (account.email ? "Password or emailed code" : "Password") : `Type "${account.username}" to confirm`;
   $("delete-confirm").type = account.has_password ? "password" : "text";
   $("send-code").hidden = !account.email;
+  $("code-hint").hidden = !account.email || !account.has_password;
 }
 
 function deviceName(agent) {
@@ -315,7 +316,7 @@ function initSettings() {
 
   // Sensitive actions ask for the password (or an emailed code) in a small window.
   const askSecret = (title) => ask({
-    title, text: "Enter your password, or a code from Email me a code.", value: "", ok: "Continue",
+    title, text: "Enter your password, or a code from Email me a code in Account and security.", value: "", ok: "Continue",
     secret: true,
   });
 

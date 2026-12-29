@@ -216,6 +216,7 @@
     <small>At least 8 characters. Other devices will be logged out.</small>
     <button class="button primary" id="password-button">Change password</button>
   </form>
+  <button type="button" id="send-code" class="chip-button">Email me a code</button>
   <h3>Email</h3>
   <p id="email-status"></p>
   <form id="email-form" class="stack">
@@ -285,6 +286,7 @@
   <form id="delete-form" class="stack">
     <label><span id="confirm-label"></span> <input id="delete-confirm" type="password" maxlength="200"></label>
     <small>Deletes your account, chats, projects, and files. This cannot be undone.</small>
+    <small id="code-hint">Need a code? Use Email me a code in Account and security.</small>
     <button class="button danger-button">Delete account</button>
   </form>
 </section>
@@ -300,7 +302,6 @@
     </div>
     <div class="settings-foot">
       <p id="settings-message" role="status"></p>
-      <button type="button" id="send-code" class="chip-button">Email me a code</button>
     </div>
   </dialog>
 
