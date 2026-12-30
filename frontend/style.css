@@ -450,3 +450,9 @@ small { color: var(--muted); font-size: 0.8125rem; font-weight: 400; }
   .settings-panels { padding: 8px 16px 24px; }
 }
 [hidden] { display: none !important; }
+
+/* Settings header: title and close button share one centre line */
+.settings-head { display: flex; align-items: center; justify-content: space-between; }
+.settings-head h2 { margin: 0; font-size: 1.5rem; line-height: 1; }
+#settings-close { flex: none; width: 44px; height: 44px; margin: 0; font-size: 2.25rem; line-height: 1; }
+.settings-head { min-height: 76px; }

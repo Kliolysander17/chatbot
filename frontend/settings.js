@@ -188,8 +188,6 @@ async function openSettings(tab = "profile") {
         Object.assign(link, { href: url, textContent: text, target: "_blank", rel: "noopener noreferrer" });
         return [link, document.createElement("br")];
       }));
-    } else {
-      $("about-links").textContent = "Set GITHUB_URL in .env to show the source and feedback links.";
     }
   });
 }
