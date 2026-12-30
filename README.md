@@ -6,14 +6,9 @@
 
 ## Screenshots
 
-_Coming soon._
-
-<!--
-Save images in docs/screenshots/, then move these lines outside the comment:
-![Login page](docs/screenshots/login.png)
-![Chat page](docs/screenshots/chat.png)
+![Home page](docs/screenshots/home.png)
 ![Dark mode](docs/screenshots/dark.png)
--->
+![Settings](docs/screenshots/settings.png)
 
 ## Features
 
@@ -33,7 +28,7 @@ Save images in docs/screenshots/, then move these lines outside the comment:
 
 **Answers**
 - Attach images, PDF, and text files (up to 3 files of 5 MB each)
-- Optional Google Search with sources (depends on your Gemini tier)
+- Optional Google Search with sources (off by default, depends on your Gemini plan)
 - Select part of an answer and ask about it
 - Copy, rate, read aloud, and share
 - Copy button on code blocks
@@ -136,7 +131,9 @@ tests/       automated tests
 
 ## Limitations
 
-- Built for local use. A public deployment needs HTTPS (with secure cookies) and persistent storage. The login limit is kept in memory and assumes no proxy in front.
+- Data is stored in a local SQLite file, so hosts without a persistent disk lose it on restart.
+- Login limits are kept in memory and reset when the server restarts.
+- Web search is off by default; set `ENABLE_WEB_SEARCH=true` if your Gemini plan includes it.
 - Email verification is optional and does not block any feature.
 - Long chats and attached files are sent again with each question, which uses more quota.
 - Each new chat uses one extra request to write its title.

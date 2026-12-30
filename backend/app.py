@@ -20,7 +20,7 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 from backend import auth, google_auth
 from backend.account import account_routes, load_settings, second_step_ok
-from backend.config import ROOT_DIR, Config, ConfigError, load_config, load_google_keys
+from backend.config import ROOT_DIR, Config, ConfigError, load_config, load_google_keys, web_search_enabled
 from backend.database import Database
 from backend.files import (
     MAX_PROJECT_BYTES,
@@ -218,7 +218,11 @@ def create_app(db: Database | None = None) -> FastAPI:
     @app.get("/api/about")
     def about():
         url = os.getenv("GITHUB_URL", "").strip().rstrip("/")
-        return {"version": VERSION, "github": url if url.startswith("https://") else ""}
+        return {
+            "version": VERSION,
+            "github": url if url.startswith("https://") else "",
+            "web_search": web_search_enabled(),
+        }
 
     @app.get("/api/auth/google/start")
     def google_start(request: Request):
@@ -485,7 +489,7 @@ def create_app(db: Database | None = None) -> FastAPI:
         guidance = feedback_guidance(db, user["id"])
         if guidance:
             config = replace(config, system_prompt=f"{config.system_prompt}\n\n{guidance}")
-        config = replace(config, web_search=body.web_search)
+        config = replace(config, web_search=body.web_search and web_search_enabled())
         history.append({"role": "user", "content": question, "files": files})
         key = (user["id"], body.request_id)
 

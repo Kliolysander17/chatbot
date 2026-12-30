@@ -46,6 +46,7 @@ def test_rejected_search_is_explained(monkeypatch):
 
 
 def test_sources_are_saved_and_private(server, monkeypatch):  # noqa: F811
+    monkeypatch.setenv("ENABLE_WEB_SEARCH", "true")
     monkeypatch.setattr(app_module, "stream_reply", lambda config, history: iter(["Hi", WEB]))
     alice, bob = sign_up(server, "alice"), sign_up(server, "bob")
     alice.post("/api/chat", json={"message": "News?", "web_search": True})

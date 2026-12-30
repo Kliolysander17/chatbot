@@ -30,6 +30,12 @@ def load_google_keys() -> tuple[str, str] | None:
     return (client_id, secret) if client_id and secret else None
 
 
+def web_search_enabled() -> bool:
+    """Off unless .env says so: the Gemini free tier may not include it."""
+    load_dotenv(ROOT_DIR / ".env", override=True)
+    return os.getenv("ENABLE_WEB_SEARCH", "").strip().lower() in ("1", "true", "yes")
+
+
 def load_config() -> Config:
     load_dotenv(ROOT_DIR / ".env", override=True)
     api_key = os.getenv("GEMINI_API_KEY", "").strip()

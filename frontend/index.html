@@ -150,7 +150,7 @@
           <div class="toolbar">
             <button type="button" id="attach" class="icon-button" aria-label="Attach files" title="Attach an image, PDF, or text file"><svg class="icon"><use href="#i-clip"/></svg></button>
             <input id="file-input" type="file" multiple hidden accept=".png,.jpg,.jpeg,.webp,.pdf,.txt,.md,.csv,.json,.py,.js,.html,.css,.sql">
-            <button type="button" id="search-toggle" class="chip-button" aria-pressed="false"><svg class="icon"><use href="#i-globe"/></svg>Web</button>
+            <button type="button" id="search-toggle" hidden class="chip-button" aria-pressed="false"><svg class="icon"><use href="#i-globe"/></svg>Web</button>
             <button id="send" class="send" aria-label="Send"><svg class="icon"><use href="#i-send"/></svg></button>
           </div>
         </form>
@@ -265,7 +265,7 @@
 </section>
 
 <section data-panel="chat">
-  <label class="row"><span>Web search on by default<small>Depends on your Gemini tier.</small></span><input type="checkbox" role="switch" data-setting="web_search"></label>
+  <label class="row" id="web-default" hidden><span>Web search on by default<small>Depends on your Gemini tier.</small></span><input type="checkbox" role="switch" data-setting="web_search"></label>
   <label class="row"><span>Enter sends the message<small>When off, Enter adds a new line and Ctrl+Enter sends.</small></span><input type="checkbox" role="switch" data-setting="enter_sends"></label>
   <label class="row"><span>Follow new text while it is written</span><input type="checkbox" role="switch" data-setting="auto_scroll"></label>
   <label class="row"><span>Let Gemini write chat titles<small>Off saves one request per new chat.</small></span><input type="checkbox" role="switch" data-setting="auto_title"></label>

@@ -1201,7 +1201,7 @@ async function send({ replaceFrom = null, text = null } = {}) {
 }
 
 function searching() {
-  return $("search-toggle").getAttribute("aria-pressed") === "true";
+  return !$("search-toggle").hidden && $("search-toggle").getAttribute("aria-pressed") === "true";
 }
 
 $("search-toggle").onclick = () => {
@@ -1489,6 +1489,11 @@ for (const button of $("examples").children) {
 }
 
 // ---------- Start ----------
+
+// Web search is shown only when the server has it turned on.
+fetch("/api/about").then((response) => response.json()).then((about) => {
+  $("search-toggle").hidden = $("web-default").hidden = !about.web_search;
+});
 
 // The server sends a short code back after a Google login that did not work.
 const GOOGLE_ERRORS = {
